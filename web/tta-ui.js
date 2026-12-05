@@ -1037,7 +1037,7 @@
     vis = !!+vis && !touchHidden();
     if (hudVisible && !vis) { joyReset(); st.a = st.pl = st.pr = 0; pushInput(); }
     hudVisible = vis;
-    if (!+uiArgs[0] || (!vis && !padUsed)) { tasksSet(false); gagsSet(false); }   // (a controller's Y still opens the task/gag list with the controls hidden)
+    if (!+uiArgs[0] || (!vis && !padUsed)) { tasksSet(false); gagsSet(false); }   // (a controller's Y/Select still opens the tasks/gags list with the controls hidden)
     [joy, jump, cam, tasks, gags].forEach((n) => { n.style.display = vis ? '' : 'none'; });
     act.style.display = (vis && +action) ? '' : 'none';
     const tg = vis && +tug;
@@ -1046,7 +1046,7 @@
   [joy, jump, cam, tasks, gags, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
 
   // Game controller (standard layout, e.g. Android handhelds): presses the on-screen controls. Left stick or d-pad is the stick,
-  // A is JUMP, B is ACTION, X is CAM, Y is TASKS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
+  // A is JUMP, B is ACTION, X is CAM, Y is TASKS, Select is GAGS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
   // the player hid them), and not while typing. Like a keyboard, using one hides the on-screen controls (On-screen controls: Auto).
   let padPrev = [], padSeen = false, padUsed = false;
   requestAnimationFrame(function padPoll() {
@@ -1067,9 +1067,10 @@
     for (const k in n) if (n[k] !== gp[k]) { gp[k] = n[k]; ch = true; }
     if (ch) pushInput();
     an.pad = on ? shape(ax(0), -ax(1)) : [0, 0]; pushAnalog();
-    const now = [btn(2), btn(3)];
+    const now = [btn(2), btn(3), btn(8)];
     if (now[0] && !padPrev[0]) T.camN++;
     if (now[1] && !padPrev[1]) { gameFocus(); tasksSet(!tasksOn); }
+    if (now[2] && !padPrev[2]) { gameFocus(); gagsSet(!gagsOn); }
     padPrev = now;
   });
 
