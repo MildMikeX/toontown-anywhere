@@ -170,7 +170,18 @@
   // Opening the app already in landscape, iOS can stick on a viewport shorter than the window (932x371 on a 932x430 phone) until the phone is
   // turned to portrait and back. If it is still short once the page has settled, try ways of making iOS measure again, one at a time, and
   // log which one worked (a reload does not).
-  const vpStuck = () => innerWidth > innerHeight && outerWidth === innerWidth && outerHeight - innerHeight >= 20 && outerHeight - innerHeight <= 100;
+  // Newer iPads (Air 4 and later, iPadOS 26+) leave a grey strip along the bottom of a Home Screen app: the page is 24-32 px shorter than the screen
+  // and outerHeight says nothing more (outer == inner), so the outer-window check alone never notices. Count a landscape Home Screen tablet whose
+  // width is the full screen width but whose height is 10-60 px short of the screen as stuck too, and try the same nudges. (The game is never
+  // drawn into that strip: the system does not show anything the page paints below its viewport.)
+  const shortTablet = () => {
+    try {
+      const home = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+      const sl = Math.max(screen.width, screen.height), ss = Math.min(screen.width, screen.height);
+      return !!home && innerWidth > innerHeight && Math.min(innerWidth, innerHeight) >= 600 && Math.abs(innerWidth - sl) <= 2 && ss - innerHeight >= 10 && ss - innerHeight <= 60;
+    } catch (e) { return false; }
+  };
+  const vpStuck = () => (innerWidth > innerHeight && outerWidth === innerWidth && outerHeight - innerHeight >= 20 && outerHeight - innerHeight <= 100) || shortTablet();
   const vpTries = [
     ['viewport meta replaced', () => { const m = document.querySelector('meta[name=viewport]'); if (m) { const n = m.cloneNode(); m.remove(); document.head.appendChild(n); } }],
     ['reflow', () => { const d = document.documentElement; d.style.display = 'none'; void d.offsetHeight; d.style.display = ''; }],
@@ -178,14 +189,21 @@
     ['viewport-fit toggled', () => { const m = document.querySelector('meta[name=viewport]'); if (m) { const c = m.getAttribute('content'); m.setAttribute('content', c.replace('viewport-fit=cover', 'viewport-fit=auto')); setTimeout(() => m.setAttribute('content', c), 80); } }],
     ['rotated page turn', () => { const d = document.documentElement; d.style.transition = 'none'; d.style.transform = 'rotate(0.01deg)'; void d.offsetHeight; d.style.transform = ''; }],
   ];
-  let vpStep = 0;
+  let vpStep = 0, vpBusy = false, vpRuns = 0, vpLast = 0;
   function vpTry() {
-    if (!vpStuck() || vpStep >= vpTries.length) { if (vpStep > 0) plog('JS| env viewport ' + (vpStuck() ? 'still short after all tries: ' : 'fixed after: ') + (vpStep ? vpTries[vpStep - 1][0] : '-') + ' inner ' + innerWidth + 'x' + innerHeight); return; }
+    if (!vpStuck() || vpStep >= vpTries.length) { vpBusy = false; vpLast = Date.now(); if (vpStep > 0) plog('JS| env viewport ' + (vpStuck() ? 'still short after all tries: ' : 'fixed after: ') + (vpStep ? vpTries[vpStep - 1][0] : '-') + ' inner ' + innerWidth + 'x' + innerHeight); return; }
     const t = vpTries[vpStep++];
     try { t[1](); } catch (e) {}
-    setTimeout(() => { plog('JS| env vp try "' + t[0] + '" inner ' + innerWidth + 'x' + innerHeight + ' outer ' + outerWidth + 'x' + outerHeight); relayout(); setTimeout(vpTry, 200); }, 450);
+    setTimeout(() => { plog('JS| env vp try "' + t[0] + '" inner ' + innerWidth + 'x' + innerHeight + ' outer ' + outerWidth + 'x' + outerHeight + ' screen ' + screen.width + 'x' + screen.height + ' safeB ' + SAFE.b); relayout(); setTimeout(vpTry, 200); }, 450);
   }
-  setTimeout(vpTry, 2500);
+  setTimeout(() => { vpBusy = true; vpRuns++; vpTry(); }, 2500);
+  // The window can also come up short LATER than the first check (iPadOS 26 Home Screen: 1180x788 on an 820-tall iPad, even after a reload or an
+  // app switch), and the nudges above do clear it when run (the logs show 'viewport-fit toggled' giving 1180x820). So watch for it: whenever the
+  // page is short again, start the nudges over (at most 4 rounds a visit, 8 s apart).
+  setInterval(() => {
+    if (vpBusy || kbHold || vpRuns >= 4 || Date.now() - vpLast < 8000 || !vpStuck()) return;
+    vpBusy = true; vpRuns++; vpStep = 0; plog('JS| env viewport short again (round ' + vpRuns + ') inner ' + innerWidth + 'x' + innerHeight + ' outer ' + outerWidth + 'x' + outerHeight); vpTry();
+  }, 1000);
   [250, 800, 1800, 3500].forEach((ms) => setTimeout(() => { try { window.scrollTo(0, 0); dispatchEvent(new Event('resize')); if (!kbHold) relayout(); } catch (e) {} }, ms));
   [400, 1500, 4000, 9000].forEach((ms) => setTimeout(() => { if (!kbHold) relayout(); }, ms));
   addEventListener('orientationchange', () => setTimeout(relayout, 200));
@@ -598,6 +616,8 @@
   const chg = pill('Change server', null, null, login, 'light');
   const dis = pill('Discord', 'discord', 'rgb(88,101,242)', login);
   const red = pill('Reddit', 'reddit', 'rgb(255,69,0)', login);
+  const fb = pill('Facebook', 'facebook', 'rgb(24,119,242)', login);
+  fb.addEventListener('click', () => window.open('https://www.facebook.com/share/g/1MBDDxGoxi/?mibextid=wwXIfr', '_blank', 'noopener'));
   dis.addEventListener('click', () => window.open('https://discord.gg/f7YYstu7dA', '_blank', 'noopener'));
   red.addEventListener('click', () => window.open('https://www.reddit.com/r/ToontownAnywhere/s/p7FFnl9jGJ', '_blank', 'noopener'));
   let kbMode = false;
@@ -616,8 +636,6 @@
       let bottom = creditTop - 4;
       if (bottom - stack < minTop + 40 * sc) { bottom = legalTop; showCredit = false; }
       y0 = Math.max(minTop, Math.min(y0, bottom - stack));
-  const fb = pill('Facebook', 'facebook', 'rgb(24,119,242)', login);
-  fb.addEventListener('click', () => window.open('https://www.facebook.com/share/g/1MBDDxGoxi/?mibextid=wwXIfr', '_blank', 'noopener'));
       if (haveArt && logo.naturalWidth && login.style.display !== 'none') {
         const lt = Math.max(H * 0.04, 10), lh = Math.min(H * 0.40, 200 * sc, y0 - 6 - lt);
         if (lh < 36) logo.style.visibility = 'hidden';
@@ -643,6 +661,7 @@
     const pw = 126 * sc, ph = 30 * sc;
     place(chg, W - pw - 14 - SAFE.r, Math.max(SAFE.t, 6) + 8, pw, ph);
     const lby = H - Math.max(SAFE.b, 4) - 22 * sc - 8 - 30 * sc, lbx = 14 + SAFE.l;
+    place(fb, lbx, lby - 76 * sc, 112 * sc, ph);
     place(dis, lbx, lby - 38 * sc, 112 * sc, ph);
     place(red, lbx, lby, 112 * sc, ph);
     // (keep the hint and message clear of the Discord/Reddit buttons: a long message wraps instead of running under them)
@@ -661,7 +680,6 @@
   function loginMessage(m, bad) { lmsg.textContent = m; lmsg.className = bad ? 'bad' : ''; lmsg.id = 'tta-msg'; }
   function showLogin() {
     showLoad(false); login.style.display = ''; cardClose();
-    place(fb, lbx, lby - 76 * sc, 112 * sc, ph);
     uField.value = LS.getItem(prefs.userKey) || '';
     // The page no longer keeps the password. A device that still has one from an older version uses it for this one sign-in
     // (then the saved copy is gone); after that the page holds only a session token.
