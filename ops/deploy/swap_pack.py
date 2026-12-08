@@ -38,3 +38,11 @@ assert packs[0][0] == '_code'
 packs[0][1] = os.path.getsize(P)
 open(J, 'w').write(json.dumps(packs))
 print('code pack', packs[0][1])
+# The Remastered texture manifest lists the same shared code pack: keep its size (part of the cache key) in step, or Remastered players keep an old copy.
+JH = os.path.join(web, 'root/packs_hd.json')
+if os.path.exists(JH):
+    hd = json.load(open(JH))
+    for e in hd:
+        if e[0] == '_code': e[1] = packs[0][1]
+    open(JH, 'w').write(json.dumps(hd))
+    print('packs_hd.json code pack size updated')
