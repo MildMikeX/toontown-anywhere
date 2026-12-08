@@ -50,6 +50,11 @@ Only the maintainer has server access. You never need SSH to contribute: open a 
 
 ## Testing
 
+- **Automatic checks** run on every pull request into `anywhere` (workflow `Pull request checks` in the fork): every Python file compiles on
+  Python 3.9, Panda3D reads the DC files and reports their hash (a change from `anywhere` is flagged as a warning, not a failure), and the
+  browser code pack builds with no new patch warnings. Results show on the pull request and on the run's summary page. In this repository a
+  branch named `ci/<topic>` runs the same checks without a pull request. They do not start the game server (it needs resource files that are
+  not in the repository), so they never replace the dev test.
 - Run the checks that exist for the area you touched. The web repo has a settings parity check (`.github/workflows/parity-checks.yml`).
 - For server changes, say in the pull request how you exercised it (what you did in game, which districts, what you expected).
 - Include the game log or error text if you are fixing a crash.
