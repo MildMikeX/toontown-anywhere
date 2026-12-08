@@ -124,10 +124,6 @@ def web_patch(arc, text):
         sub("loader.endBulkLoad('init')", "_tta_start_mark('before end bulk load')\nloader.endBulkLoad('init')\n_tta_start_mark('after end bulk load')")
         sub("    base.startShow(cr, launcher.getGameServer())", "    _tta_start_mark('before startShow')\n    base.startShow(cr, launcher.getGameServer())\n    _tta_start_mark('after startShow')")
         sub("    base.startShow(cr)\n", "    _tta_start_mark('before startShow')\n    base.startShow(cr)\n    _tta_start_mark('after startShow')\n")
-    elif arc.endswith("toontown/toon/LocalToon.py"):
-        # the page hangs screen-edge buttons from the side anchors, so a slide to an absolute spot would throw this one off screen: only scale it
-        sub("self.__furnitureGui.posHprScaleInterval(pos=Point3(-1.19, 0.0, 0.33), hpr=Vec3(0.0, 0.0, 0.0), scale=Vec3(0.04, 0.04, 0.04), duration=1.0, blendType='easeInOut', name='lerpFurnitureButton')",
-            "self.__furnitureGui.scaleInterval(1.0, Vec3(0.04, 0.04, 0.04), blendType='easeInOut', name='lerpFurnitureButton')")
     elif arc.endswith("otp/otpbase/OTPGlobals.py"):
         # a phone's wide screen with the stock 52 degrees feels zoomed in: widen the default view (everything resets to this value)
         sub("DefaultCameraFov = 52.0", "DefaultCameraFov = 75.0")

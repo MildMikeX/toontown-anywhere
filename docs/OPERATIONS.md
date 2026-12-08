@@ -56,6 +56,20 @@ python tools/probe_server_dc_hash.py https://toontown.puffsco.com        # needs
 Run it before publishing the pack (it must say the server expects the pack's hash) and again after. The old
 `check_pack_matches_server.py` compares files, not the running server, and must not be trusted for this.
 
+### The nightly update and restart (ts1, 04:00 Central)
+
+`ot-nightly.timer` runs `/opt/ot-live/nightly/nightly_update.py` every night (source: `ops/nightly/`, install with
+`ops/nightly/install_on_ts1.sh`). It pulls the fork's `anywhere` branch and `toontown-anywhere-resources`, copies changed server code into
+the container, backs up the database, restarts, waits for the three districts, checks the running server's DC hash against the new code
+pack, and only then publishes the pack and resource packs (server first, pack second). If the server does not come up or the hash differs, it puts
+the old files back, restarts again, publishes nothing, and says so in Discord. It restarts every night even when nothing changed.
+
+- `touch /opt/ot-live/nightly/HOLD`: restart only, no updates (remove the file to take updates again).
+- Plan without changing anything: `sudo python3 /opt/ot-live/nightly/nightly_update.py --root /opt/ot-live --container ot-live --port 7380 --resources-dir /opt/ot-live/src/resources --dry-run`
+- Logs: `/opt/ot-live/nightly/logs/`; run now: `sudo systemctl start ot-nightly.service`.
+- Test copy on the Zima: same script with `--root /DATA/AppData/ot-test --container ot-test --port 7381` (add `--simulate-failure` to watch a rollback).
+- Cloudflare does not need purging: `packs.json` is not cached and a changed pack has a new size (part of the players' cache key).
+
 ## Everyday
 
 ### Start, stop, restart
