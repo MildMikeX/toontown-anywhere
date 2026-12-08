@@ -21,6 +21,13 @@ def _send_keys(names, down):
     if m is None:
         return
     for n in names:
+        if n == "pie":
+            # the local toon listens for time-delete / time-delete-up and wants the time of the press as the argument
+            import builtins
+            gc = getattr(builtins, "globalClock", None)
+            t = gc.getFrameTime() if gc is not None else 0.0
+            m.send("time-delete" if down else "time-delete-up", [t])
+            continue
         m.send(n if down else n + "-up")
 
 
@@ -242,7 +249,7 @@ def _action_key():
         # Boss and Field Office pie throwing: the local toon itself listens for Delete/Insert (as time-delete, so whoAccepts misses it).
         # Hold to charge, release to throw, the same as the key. Beats the walker's plain Control (jump).
         if owners == ("ArrowKeys",) and _pies_ready():
-            return "delete"
+            return "pie"
         for name in _ACTION_NAMES:
             who = m.whoAccepts(name)
             if not who:

@@ -169,11 +169,11 @@ print("web: keep area models in memory:", not _ios)
 # ?dmul=N : the building code (hosted DNA files) multiplies the depth offsets of windows, flat doors, cornices and door holes by N
 try:
     from urllib.parse import parse_qs as _pq0
-    _dm = (_pq0(str(platform.window.location.search).lstrip("?")).get("dmul", ["6"]) or ["6"])[0]
+    _dm = (_pq0(str(platform.window.location.search).lstrip("?")).get("dmul", ["12"]) or ["12"])[0]
     os.environ["TTA_DEPTH_MUL"] = str(int(_dm))
     print("web: depth offset multiplier =", os.environ["TTA_DEPTH_MUL"])
 except BaseException:
-    os.environ["TTA_DEPTH_MUL"] = "6"
+    os.environ["TTA_DEPTH_MUL"] = "12"
 os.environ["TTR_DEPTH_MUL"] = os.environ["TTA_DEPTH_MUL"]      # the code pack's town loader still reads the earlier name
 # test switches: the page address can carry extra engine settings, e.g. ?prc=texture-minfilter%20linear;another-setting%20value
 try:
