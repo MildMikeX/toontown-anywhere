@@ -98,6 +98,7 @@ def _auto_reconnect():
 def poll():
     _auto_reconnect()
     try:
+        take_action_events = getattr(T, "takeActionEvents", None)
         vals = tuple(int(x) for x in str(T.inp).split(","))
         if len(vals) == 8 and vals != _state["vals"]:
             old = _state["vals"]
@@ -105,13 +106,18 @@ def poll():
                 core.ui_move(*vals[0:4])
             if vals[4] != old[4]:
                 core.ui_jump(vals[4])
-            if vals[5] != old[5]:
+            if take_action_events is None and vals[5] != old[5]:
                 core.ui_action(vals[5])
             if vals[6] != old[6]:
                 core.ui_pad(0, vals[6])
             if vals[7] != old[7]:
                 core.ui_pad(1, vals[7])
             _state["vals"] = vals
+        if take_action_events is not None:
+            actions = str(take_action_events())
+            if actions:
+                for edge, age in json.loads(actions):
+                    core.ui_action(edge == 1, age=age, canceled=edge == -1)
         try:
             j = str(T.joy)
             if j and j != _state.get("joy"):

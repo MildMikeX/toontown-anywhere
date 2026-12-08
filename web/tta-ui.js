@@ -940,7 +940,24 @@
   const st = { f: 0, b: 0, l: 0, r: 0, j: 0, a: 0, pl: 0, pr: 0 };
   const gp = { f: 0, b: 0, l: 0, r: 0, j: 0, a: 0, pl: 0, pr: 0 };     // the same controls from a game controller
   let hudVisible = false;
-  function pushInput() { T.inp = [st.f | gp.f, st.b | gp.b, st.l | gp.l, st.r | gp.r, st.j | gp.j, st.a | gp.a, st.pl | gp.pl, st.pr | gp.pr].join(','); }
+  let actionHeld = 0, actionEvents = [];
+  function pushInput(cancelAction = false, eventTime = 0) {
+    const held = st.a | gp.a;
+    if (held !== actionHeld) {
+      const now = performance.now();
+      if (actionEvents.length >= 32) actionEvents = [[-1, now]];
+      actionEvents.push([cancelAction && !held ? -1 : held, eventTime > 0 && eventTime <= now ? eventTime : now]);
+      actionHeld = held;
+    }
+    T.inp = [st.f | gp.f, st.b | gp.b, st.l | gp.l, st.r | gp.r, st.j | gp.j, held, st.pl | gp.pl, st.pr | gp.pr].join(',');
+  }
+  T.takeActionEvents = () => {
+    if (!actionEvents.length) return '';
+    const now = performance.now();
+    const batch = actionEvents;
+    actionEvents = [];
+    return JSON.stringify(batch.map(([edge, at]) => [edge, (now - at) / 1000]));
+  };
   // The stick is analog: the game gets its real position (-1..1, a small dead zone, then a gentle curve so small pushes walk slowly and a
   // full push runs), so walking speed and turning follow the thumb. The four on/off flags above still go too (minigames read the keys).
   const an = { touch: [0, 0], pad: [0, 0], sent: '' };
@@ -1002,7 +1019,43 @@
   joy.addEventListener('pointerdown', () => joy.classList.remove('down'));
   bindHold(jump, () => { st.j = 1; pushInput(); }, () => { st.j = 0; pushInput(); });
   bindHold(cam, () => { T.camN++; }, () => {});
-  bindHold(act, () => { st.a = 1; pushInput(); }, () => { st.a = 0; pushInput(); });
+  // The Action press belongs to one contact. Pointer capture keeps its
+  // release valid off the button, while a second finger can use the stick.
+  let actionPointer = null, padActionBlocked = false;
+  act.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (actionPointer !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    act.setPointerCapture(e.pointerId);
+    actionPointer = e.pointerId;
+    act.classList.add('down');
+    st.a = 1;
+    pushInput(false, e.timeStamp);
+  });
+  function endActionPointer(canceled, eventTime = 0) {
+    if (actionPointer === null) return;
+    const pointer = actionPointer;
+    actionPointer = null;
+    if (act.hasPointerCapture(pointer)) act.releasePointerCapture(pointer);
+    act.classList.remove('down');
+    st.a = 0;
+    pushInput(canceled, eventTime);
+  }
+  act.addEventListener('pointerup', (e) => { if (e.pointerId === actionPointer) endActionPointer(false, e.timeStamp); });
+  act.addEventListener('pointercancel', (e) => { if (e.pointerId === actionPointer) endActionPointer(true); });
+  act.addEventListener('lostpointercapture', (e) => { if (e.pointerId === actionPointer) endActionPointer(true); });
+  act.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  function cancelActions() {
+    endActionPointer(true);
+    if (gp.a) {
+      padActionBlocked = true;
+      gp.a = 0;
+      pushInput(true);
+    }
+    // Discard a release the game has not consumed before focus was lost.
+    actionEvents = [[-1, performance.now()]];
+  }
   // TASKS presses the game's tasks key (End): the key going down shows the task list, coming up hides it, so a tap shows it and the next tap hides it
   let tasksOn = false;
   function tasksKey(type) {
@@ -1020,7 +1073,8 @@
   T.setUI = function (vis, action, tug) {
     uiArgs = [vis, action, tug];
     vis = !!+vis && !touchHidden();
-    if (hudVisible && !vis) { joyReset(); st.a = st.pl = st.pr = 0; pushInput(); }
+    if (!vis || !+action) endActionPointer(true);
+    if (hudVisible && !vis) { joyReset(); st.pl = st.pr = 0; pushInput(); }
     hudVisible = vis;
     if (!+uiArgs[0] || (!vis && !padUsed)) tasksSet(false);   // (a controller's Y still opens the task list with the controls hidden)
     [joy, jump, cam, tasks].forEach((n) => { n.style.display = vis ? '' : 'none'; });
@@ -1044,13 +1098,14 @@
       if (!padUsed) { padUsed = true; plog('JS| controller in use'); applyTouchUI(); }
     }
     const btn = (i) => on && !!p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5);
+    if (!p || !p.buttons[1] || !(p.buttons[1].pressed || p.buttons[1].value > 0.5)) padActionBlocked = false;
     const ax = (i) => (on && p.axes[i]) || 0;
     if (p && !padSeen) { padSeen = true; plog('JS| controller: ' + p.id + ' (' + (p.mapping || 'no mapping') + ')'); }
     const n = { f: +(btn(12) || ax(1) < -0.35), b: +(btn(13) || ax(1) > 0.35), l: +(btn(14) || ax(0) < -0.35), r: +(btn(15) || ax(0) > 0.35),
-      j: +btn(0), a: +(btn(1) && !!+uiArgs[1]), pl: +(btn(4) && !!+uiArgs[2]), pr: +(btn(5) && !!+uiArgs[2]) };
+      j: +btn(0), a: +(btn(1) && !padActionBlocked && !!+uiArgs[1]), pl: +(btn(4) && !!+uiArgs[2]), pr: +(btn(5) && !!+uiArgs[2]) };
     let ch = false;
     for (const k in n) if (n[k] !== gp[k]) { gp[k] = n[k]; ch = true; }
-    if (ch) pushInput();
+    if (ch) pushInput(!on || !+uiArgs[1]);
     an.pad = on ? shape(ax(0), -ax(1)) : [0, 0]; pushAnalog();
     const now = [btn(2), btn(3)];
     if (now[0] && !padPrev[0]) T.camN++;
@@ -1450,13 +1505,14 @@
       }
     }, 0);
   }
-  T.recoverInput = (reason) => regainGame(reason || 'reconnect');
-  addEventListener('blur', () => { releaseAll(); if (keyCapture) keyCapture = null; });
+  T.recoverInput = (reason) => { cancelActions(); regainGame(reason || 'reconnect'); };
+  addEventListener('blur', () => { cancelActions(); releaseAll(); if (keyCapture) keyCapture = null; });
+  addEventListener('pagehide', cancelActions);
   // A browser may preserve the canvas as active while the native window has lost its keyboard focus.
   // Blur and refocus it after returning so Panda's input device is reattached too.
   addEventListener('focus', () => setTimeout(() => regainGame('window focus'), 50));
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { releaseAll(); if (keyCapture) keyCapture = null; }
+    if (document.hidden) { cancelActions(); releaseAll(); if (keyCapture) keyCapture = null; }
     else setTimeout(() => regainGame('tab return'), 50);
   });
   addEventListener('pageshow', () => setTimeout(() => regainGame('page show'), 50));

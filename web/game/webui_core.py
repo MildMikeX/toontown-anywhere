@@ -239,10 +239,10 @@ def _action_key():
     # the game's own key first: the arrow-key walker also takes Control (jump), which in the card matching game would
     # win over the Delete/Insert that flips a card; the walker's Control is only the answer when nothing else listens
     for owners in ([o for o in _ACTION_OWNERS if o != "ArrowKeys"], ("ArrowKeys",)):
-        # Boss and Field Office pie throwing: the local toon itself listens for Delete/Insert (as time-delete, so whoAccepts misses it).
-        # Hold to charge, release to throw, the same as the key. Beats the walker's plain Control (jump).
+        # The local Toon listens for timestamped Delete. Keep it distinct from
+        # the plain Delete used by activities such as card matching.
         if owners == ("ArrowKeys",) and _pies_ready():
-            return "delete"
+            return "time-delete"
         for name in _ACTION_NAMES:
             who = m.whoAccepts(name)
             if not who:
@@ -274,15 +274,46 @@ def _slingshot_active():
     return False
 
 
-def ui_action(down):
-    """ACTION button: press the key the current game is waiting for (Control, Delete, Insert or Alt)."""
+def ui_action(down, age=0.0, canceled=False):
+    """Hold one selected action until release or cancellation."""
+    import builtins
+    from panda3d.core import ClockObject
+
     try:
-        if down:
-            _action_down[0] = "arrow_down" if _slingshot_active() else (_action_key() or "control")
-            _send_keys((_action_down[0],), True)
-        else:
-            _send_keys((_action_down[0] or "control",), False)
+        messenger = getattr(builtins, "messenger", None)
+        if messenger is None:
             _action_down[0] = None
+            return
+        toon = getattr(builtins, "localAvatar", None)
+        if down:
+            if _action_down[0] is not None:
+                return
+            key = "arrow_down" if _slingshot_active() else (_action_key() or "control")
+            _action_down[0] = (key, None, None)
+            if key != "time-delete":
+                _send_keys((key,), True)
+            elif toon is not None and toon.tossPieStart is None:
+                started = ClockObject.getGlobalClock().getFrameTime() - age
+                messenger.send(key, [started])
+                if toon.tossPieStart == started:
+                    _action_down[0] = (key, toon, started)
+            return
+
+        held = _action_down[0]
+        _action_down[0] = None
+        if held is None:
+            return
+        key, owner, started = held
+        if key != "time-delete":
+            _send_keys((key,), False)
+        elif owner is not None and owner is toon and owner.tossPieStart == started:
+            if canceled or not _pies_ready():
+                # Stock interrupt-pie stops presentation but leaves the press
+                # timestamp for key-up to clear. Clear it through the existing
+                # handler only after interruption, so it cannot initiate a toss.
+                messenger.send("interrupt-pie")
+            ended = ClockObject.getGlobalClock().getFrameTime() - age
+            messenger.send("time-delete-up", [max(started, ended)])
     except BaseException:
         print("ui_action error", traceback.format_exc(), flush=True)
 
@@ -350,7 +381,7 @@ def _release_inputs():
     try:
         ui_move(0, 0, 0, 0)
         ui_jump(0)
-        ui_action(0)
+        ui_action(0, canceled=True)
         ui_pad(0, 0)
         ui_pad(1, 0)
     except BaseException:
@@ -446,4 +477,3 @@ def _controls_visible():
         return 0
     except BaseException:
         return 1
-
