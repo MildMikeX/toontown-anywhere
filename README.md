@@ -56,6 +56,8 @@ Disney content. The game's own code, the changes to it and the server's Docker i
 | [`tools/`](tools) | Migration of the old Toontown: Anywhere accounts, and small operations scripts. |
 | [`docs/`](docs) | The full write-up of the system. |
 
+Want to help? Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first: how a change gets from a pull request to the live game.
+
 Start with **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**. The other documents:
 
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): running, updating, backing up and debugging the live server.

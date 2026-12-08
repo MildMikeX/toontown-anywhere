@@ -1,0 +1,75 @@
+# Contributing to Toontown: Anywhere
+
+Thanks for helping. This page is the short version of how work gets from your machine to the live game. The full system is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); running the server is in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+## The pieces and where they live
+
+| What | Repository | Branch players get |
+|---|---|---|
+| Game and server code (Open Toontown fork, `otpy`, the Docker image) | [lPuffyy/open-toontown-anywhere](https://github.com/lPuffyy/open-toontown-anywhere) | `anywhere` |
+| Web client, page shell, app wrappers, pack builder, ops scripts, docs | [lPuffyy/toontown-anywhere](https://github.com/lPuffyy/toontown-anywhere) (this repo) | `main` |
+| Game art, sound and DNA (the resource packs) | `toontown-anywhere-resources` | `main` |
+
+No Disney game files (models, textures, sounds) belong in the two code repositories. Art and sound changes go to the resources
+repository only.
+
+## Environments
+
+| | Where | Who deploys | Purpose |
+|---|---|---|---|
+| **Dev** | the Zima, port 7381 (`http://192.168.40.134:7381/play/`, home network) | the maintainer | try a change with real clients before players see it |
+| **Live** | ts1, `https://toontown.puffsco.com/` | **automatic, nightly at 04:00 Central** | players |
+
+Only the maintainer has server access. You never need SSH to contribute: open a pull request and the maintainer puts it on dev.
+
+## How a change gets to players
+
+1. **Branch** from `anywhere` (code) or `main` (web/ops). One topic per branch, for example `fix/tug-of-war-score`.
+2. **Open a pull request** into the same branch you started from. Describe what you changed, why, and how you tested it.
+3. **Review**: the maintainer reads it. Anything that touches the network protocol, accounts, or the DC files gets extra care.
+4. **Dev test**: the maintainer deploys it to dev and plays it. This is the gate. Do not ask for a merge before it has been seen working there.
+5. **Merge**. The nightly job at 04:00 Central pulls `anywhere` and the resources repo, copies the changes into the live server,
+   restarts it, checks that the server and the client pack agree, and only then publishes. If the check fails it rolls back by itself and
+   posts the failure to Discord.
+
+**Important:** merging into `anywhere` means the change ships at the next 04:00 run. Treat a merge as a release.
+`/opt/ot-live/nightly/HOLD` on ts1 pauses the update (restart only); the maintainer uses it when something needs more testing.
+
+## Rules that have bitten us
+
+- **DC files (`etc/toon.dc`, `etc/otp.dc`)**: the server and the client pack must have the same DC hash, or every player is thrown out
+  (error 125). Changing them changes the hash. Say so loudly in the pull request. The nightly job handles the order (server first, then the
+  pack) and checks it, but a DC change also locks out any player still on an old pack until their client updates, so batch DC changes.
+- **Server code lives inside the Docker image on live.** Editing a file on the host does nothing. Never hot-patch live by hand; use a pull
+  request and the nightly job.
+- **No secrets** in any repository: webhook URLs, tokens, passwords, keys. They live on the servers only.
+- **No Disney content** and no classic characters (Mickey and friends). If unsure, ask.
+- **Player data** (names, chat, IP addresses) never goes into logs you post, issues, or pull requests.
+- Keep changes **small and focused**. A pull request that mixes a fix, a refactor and a new feature is hard to test on dev and hard to roll back.
+
+## Testing
+
+- Run the checks that exist for the area you touched. The web repo has a settings parity check (`.github/workflows/parity-checks.yml`).
+- For server changes, say in the pull request how you exercised it (what you did in game, which districts, what you expected).
+- Include the game log or error text if you are fixing a crash.
+- If you cannot test something (for example iOS Safari behaviour), say so. Untested is fine, hidden is not.
+
+## Ways to help without writing code
+
+- **Test on dev** and report what you find (the maintainer will invite you).
+- **Report bugs** in the Discord bug forum; they are collected automatically.
+- **Art, sound and DNA** changes: pull requests to the resources repository. Cosmetics and holiday items follow the layout already used
+  there (for example `phase_4/maps/cosmetics/`).
+- **Docs and the quest guide**: improve anything in [`docs/`](docs).
+
+## Commit and pull request style
+
+- A short imperative first line saying what changed and why it matters to players or developers.
+- If an AI tool wrote part of the change, keep the `Co-Authored-By` line it adds; the project discloses this (see the README).
+- Do not rewrite shared history on `anywhere` or `main`.
+
+## Community
+
+Discord: <https://discord.gg/f7YYstu7dA> (help, bug reports, chat). By contributing you agree your work is under the project's
+[BSD 3-Clause License](LICENSE).
