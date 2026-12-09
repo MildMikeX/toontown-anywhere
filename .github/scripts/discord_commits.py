@@ -39,6 +39,23 @@ def api(path):
     return json.load(urllib.request.urlopen(req, timeout=20))
 
 
+branch_of = {}                                       # sha -> branch it is on (manual runs only; a push already knows its branch)
+
+
+def branch_for(sha):
+    if sha not in branch_of:
+        branch_of[sha] = branch
+        if os.environ.get('SHAS'):
+            for cand in ('main', 'anywhere', 'remaster'):          # first branch that already contains the commit; remaster last, since it also holds main's commits
+                try:
+                    if api('/compare/%s...%s' % (cand, sha)).get('status') in ('behind', 'identical'):
+                        branch_of[sha] = cand
+                        break
+                except Exception:
+                    pass
+    return branch_of[sha]
+
+
 def clip(text, n):
     text = (text or '').strip()
     return text if len(text) <= n else text[:n - 1].rstrip() + '…'
@@ -91,7 +108,7 @@ for number, (pr, mc) in merged.items():
         'url': pr.get('html_url') or mc['url'],
         'description': body,
         'color': 0x57F287,
-        'footer': {'text': '%s · %s · merged by %s' % (repo['name'], branch, merger)},
+        'footer': {'text': '%s · %s · merged by %s' % (repo['name'], branch_for(mc['id']), merger)},
         'timestamp': mc.get('timestamp'),
     }
     if user:
@@ -112,7 +129,7 @@ for c in commits:
         'url': c['url'],
         'description': clip(body, 400),
         'color': 0x5865F2,
-        'footer': {'text': '%s · %s · %s' % (repo['name'], branch, c['id'][:7])},
+        'footer': {'text': '%s · %s · %s' % (repo['name'], branch_for(c['id']), c['id'][:7])},
         'timestamp': c.get('timestamp'),
     }
     if user:
