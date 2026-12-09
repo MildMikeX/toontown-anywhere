@@ -15,6 +15,17 @@ event = json.load(open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8'))
 repo = event['repository']
 branch = event['ref'].split('/', 2)[-1]
 commits = [c for c in event.get('commits', []) if c.get('distinct', True)]
+if os.environ.get('SHAS'):
+    # manual run ("Run workflow" with commit ids): post those commits again, as if they had just been pushed
+    commits = []
+    for sha in os.environ['SHAS'].replace(',', ' ').split():
+        hdr = {'Accept': 'application/vnd.github+json', 'User-Agent': 'commit-feed'}
+        if os.environ.get('GITHUB_TOKEN'):
+            hdr['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
+        req = urllib.request.Request('https://api.github.com/repos/%s/commits/%s' % (repo['full_name'], sha), headers=hdr)
+        d = json.load(urllib.request.urlopen(req, timeout=20))
+        commits.append({'id': d['sha'], 'message': d['commit']['message'], 'url': d['html_url'], 'timestamp': d['commit']['committer']['date'],
+                        'author': {'name': d['commit']['author']['name'], 'username': (d.get('author') or {}).get('login')}})
 if not commits:
     print('nothing to post')
     raise SystemExit(0)
