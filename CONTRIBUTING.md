@@ -66,7 +66,7 @@ restart only, and a fix or a revert gets merged. Reverting a merge is a normal, 
 
 ## Ways to help without writing code
 
-- **Test on dev** and report what you find (the maintainer will invite you).
+- **Test on dev** and report what you find: [docs/TESTING_ON_DEV.md](docs/TESTING_ON_DEV.md) says what to try and what a good report contains.
 - **Report bugs** in the Discord bug forum; they are collected automatically.
 - **Art, sound and DNA** changes: pull requests to the resources repository. Cosmetics and holiday items follow the layout already used
   there (for example `phase_4/maps/cosmetics/`).

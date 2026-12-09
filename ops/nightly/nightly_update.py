@@ -171,6 +171,27 @@ class Updater:
                 sh(["git", "fetch", "-q", "origin"] + ([branch] if branch else []), cwd=path, timeout=3600)
                 sh(["git", "reset", "-q", "--hard", "FETCH_HEAD" if branch else "origin/HEAD"], cwd=path)
         self.fork_head = sh(["git", "rev-parse", "HEAD"], cwd=self.fork).strip()
+        self.merged = self.merged_since_last()
+
+    def merged_since_last(self):
+        """Subjects of the commits merged into the fork's branch since the last update that was deployed (for the Discord post)."""
+        old = self.load_state().get("head")
+        if not old or old == self.fork_head:
+            return []
+        r = subprocess.run(["git", "log", "--first-parent", "--format=%s%x1f%b%x1e", "%s..%s" % (old, self.fork_head)],
+                           cwd=self.fork, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode:
+            return []
+        out = []
+        for rec in r.stdout.decode("utf-8", "replace").split("\x1e"):
+            subject, _, body = rec.strip().partition("\x1f")
+            m = re.match(r"Merge pull request #(\d+)", subject)
+            if m:                                           # GitHub puts the pull request's title in the body of its merge commit
+                title = next((l.strip() for l in body.splitlines() if l.strip()), subject)
+                subject = "%s (PR #%s)" % (title, m.group(1))
+            if subject:
+                out.append(subject)
+        return out
 
     # ---- step 2: what changed -----------------------------------------------------------------------------------------------
     def fork_manifest(self):
@@ -557,6 +578,18 @@ class Updater:
                                        else "image unchanged"))
         lines.append("Client code pack: " + ("new version published" if self.new_pack else "unchanged"))
         lines.append("Resource packs: " + (", ".join(self.res_changed) if self.res_changed else "unchanged"))
+        if getattr(self, "merged", None):
+            shown, text = [], ""
+            for m in self.merged:
+                item = "- " + (m if len(m) <= 110 else m[:107] + "...")
+                if len(text) + len(item) > 900:
+                    break
+                shown.append(item)
+                text += item + "\n"
+            lines.append("Merged since the last update (%d):" % len(self.merged))
+            lines.extend(shown)
+            if len(shown) < len(self.merged):
+                lines.append("- and %d more" % (len(self.merged) - len(shown)))
         if self.warnings:
             lines.append("%d patch warnings in the pack build (see attached log)" % len(self.warnings))
         return lines
