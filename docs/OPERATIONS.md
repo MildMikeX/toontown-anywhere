@@ -131,6 +131,25 @@ restarted, checked dev server.
 - To test a branch on dev: `DEV_BRANCH=<branch> sh /DATA/AppData/ot-test/nightly/dev_poll.sh` (stop cron first, or it puts `anywhere` back
   within a minute).
 
+### The remaster test server (Zima, port 7382)
+
+A third, separate server for the remaster work (GremzyGames' texture and client changes) so it can be tried without any risk to dev or live.
+It follows the **`remaster` branch** of both repositories (`open-toontown-anywhere` and `toontown-anywhere`) and nothing else.
+
+- **Reach it:** `http://192.168.40.134:7382/play/` (home network only). Container `ot-remaster`, folder `/DATA/AppData/ot-remaster`.
+- **Updates itself** within a minute of a push to `remaster` (`ops/nightly/remaster_poll.sh`, from the `colton` crontab, log
+  `/DATA/AppData/ot-remaster/nightly/poll.log`). The fork builds the image `ghcr.io/lpuffyy/open-toontown-anywhere:remaster` for that branch
+  (and `sha-<7>`); the container is recreated from it under its own local tag `remaster-run` (`--local-tag`), so it never touches dev's `:vps`.
+- **Separate everything:** its own data, toons and users, its own page and packs (`web/`), its own DC hash check. It shares only the game's
+  original resources folder with dev, mounted read-only. It posts nothing to Discord.
+- **Nothing reaches live:** the live nightly job reads only `anywhere` and `main`, and dev only `anywhere` and `main`. A change gets to players
+  only when someone merges it from `remaster` into `anywhere` / `main` on purpose.
+- **Remastered art packs** are built by their author and are not in any repository. Put them in `/DATA/AppData/ot-remaster/web/root/` (for
+  example `_packs_hd`); the updater does not delete files it did not publish.
+- **Pull requests** into `remaster` get the same automatic Claude review as the main branches. The PR checks (compile, DC hash) still run only
+  for `anywhere`.
+- **Take it down:** `docker rm -f ot-remaster`, remove its line from the crontab. Its folder holds only its own data.
+
 ## Everyday
 
 ### Start, stop, restart

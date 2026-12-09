@@ -24,6 +24,12 @@ repository only.
 Only the maintainer has server access. You never need SSH to contribute: open a pull request, and once it is merged it is on dev
 within minutes and on live that night.
 
+## The `remaster` branch (experiments)
+
+Work that is not meant for players yet, such as the remastered textures, goes into a pull request aimed at **`remaster`** in either code
+repository, not `main` or `anywhere`. A separate test server on the Zima (`http://192.168.40.134:7382/play/`, home network) updates itself
+from it. Nothing on `remaster` reaches dev or live unless the maintainer merges it into `anywhere` / `main`. Details: docs/OPERATIONS.md.
+
 ## How a change gets to players
 
 1. **Branch** from `anywhere` (code) or `main` (web/ops). One topic per branch, for example `fix/tug-of-war-score`.
