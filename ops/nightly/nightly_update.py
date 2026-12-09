@@ -621,10 +621,13 @@ class Updater:
             if url:
                 self.send(url, text, attach)
 
-    def send(self, url, text, attach=None):
+    def send(self, url, text, attach=None, embeds=None):
         boundary = "----nightly%d" % int(time.time())
         crlf = "\r\n"
-        meta = json.dumps({"content": text[:1900], "allowed_mentions": {"parse": []}})
+        payload = {"content": text[:1900], "allowed_mentions": {"parse": []}}
+        if embeds:
+            payload["embeds"] = embeds
+        meta = json.dumps(payload)
         parts = [("--" + boundary + crlf + 'Content-Disposition: form-data; name="payload_json"' + crlf + "Content-Type: application/json" + crlf + crlf + meta + crlf).encode()]
         if attach:
             parts.append(("--" + boundary + crlf + 'Content-Disposition: form-data; name="files[0]"; filename="nightly-%s.txt"' % self.stamp + crlf +
@@ -636,6 +639,47 @@ class Updater:
             urllib.request.urlopen(req, timeout=60).read()
         except Exception as e:
             print("discord post failed:", e, flush=True)
+
+    # Commit subjects that are plumbing, not news for players: left out of the highlights post.
+    NOISE = re.compile(r"^(merge\b|ci\b|ops\b|docs?\b|chore\b|test\b|build\b|refactor\b|claude review|discord feed|nightly|readme|contributing|"
+                       r"add the remaster|bump|revert|update (the )?(readme|docs|workflow))", re.I)
+
+    def highlights(self):
+        """Player-facing list: the merged pull requests' titles, cleaned up, without the plumbing. Empty if there is no news."""
+        out, seen = [], set()
+        for m in getattr(self, "merged", None) or []:
+            title = re.sub(r"\s*\(PR #\d+\)\s*$", "", m.replace("[web] ", "", 1)).strip()
+            title = re.split(r"(?<=[.!?])\s", title, 1)[0].strip().rstrip(".")      # first sentence only
+            if not title or self.NOISE.match(title) or title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            out.append(title[0].upper() + title[1:])
+        return out
+
+    def post_highlights(self, attach=None):
+        """The success post for the updates channel: a headline and what is new. The technical details shrink to one footer line.
+        Nothing new for players (only plumbing, or an unchanged night) = no post at all; failures are reported elsewhere."""
+        news = self.highlights()
+        if not news:
+            log("no player-facing news: no highlights post")
+            return
+        shown = ["• " + (t if len(t) <= 140 else t[:137] + "...") for t in news[:10]]
+        if len(news) > 10:
+            shown.append("• ...and %d more" % (len(news) - 10))
+        tech = []
+        if self.fork_head:
+            tech.append("build %s" % self.fork_head[:7])
+        if self.res_changed:
+            tech.append("new art and sounds")
+        if self.dc_changed:
+            tech.append("new game version, so old clients will refresh")
+        embed = {"title": "✨ %s: fresh from the workshop" % ("Toontown: Anywhere" if self.a.label == "Nightly" else self.a.label),
+                 "description": ("**What's new**\n" + "\n".join(shown) + "\n\nThe servers are back up with all three districts. Reload the page to get it.")[:4000],
+                 "color": 0xF1C40F, "footer": {"text": " · ".join(tech)[:200] or "Toontown: Anywhere"},
+                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())}
+        url = self.read_url(self.a.updates_webhook_file) or self.read_url(self.a.webhook_file)
+        if url:
+            self.send(url, "", attach, embeds=[embed])
 
     def summary_lines(self):
         lines = []
@@ -701,7 +745,10 @@ class Updater:
                     self.post("**%s web update FAILED, nothing changed.** %s" % (self.a.label, e), "\n".join(LOG), alert=True)
                     return 1
                 self.save_state()
-                self.post("**%s web update done.** No restart.\n%s" % (self.a.label, "\n".join(self.summary_lines() + self.notes)), None)
+                if self.a.plain_reports:
+                    self.post("**%s web update done.** No restart.\n%s" % (self.a.label, "\n".join(self.summary_lines() + self.notes)), None)
+                else:
+                    self.post_highlights()
                 return 0
             self.save_state()
             return 0
@@ -747,8 +794,15 @@ class Updater:
             return 1
         if update:
             self.save_state()
-        self.post("**%s restart done.** Server is up with all three districts.\n%s\n%s" % (self.a.label, "\n".join(self.summary_lines()), "\n".join(self.notes)),
-                  "\n".join(LOG) if self.warnings or self.notes else None)
+        if self.a.plain_reports:
+            self.post("**%s restart done.** Server is up with all three districts.\n%s\n%s" % (self.a.label, "\n".join(self.summary_lines()), "\n".join(self.notes)),
+                      "\n".join(LOG) if self.warnings or self.notes else None)
+        else:
+            self.post_highlights()
+            if self.warnings or self.notes:         # something for the operator to look at: the technical report goes to the error channel
+                errors = self.read_url(self.a.webhook_file)
+                if errors:
+                    self.send(errors, "**%s restart done, with notes.**\n%s\n%s" % (self.a.label, "\n".join(self.summary_lines()), "\n".join(self.notes)), "\n".join(LOG))
         return 0
 
 
@@ -782,6 +836,7 @@ def main():
     p.add_argument("--only-if-changed", action="store_true", help="do nothing (no restart, no post) when neither the code nor the resources changed; for the dev poller")
     p.add_argument("--skip", default="", help="comma-separated EXTRA_FILES destinations not to sync, e.g. /ot/run.sh (dev bind-mounts its own)")
     p.add_argument("--label", default="Nightly", help="name used in the Discord messages, e.g. 'Dev'")
+    p.add_argument("--plain-reports", action="store_true", help="post the old technical success reports instead of the player-facing highlights post")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--simulate-failure", action="store_true", help="test only: fail after the checks, to see the rollback work")
     a = p.parse_args()
