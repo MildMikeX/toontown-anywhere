@@ -340,9 +340,9 @@ class Updater:
             os.makedirs(host, exist_ok=True)
             self.dk("cp", "%s:%s/." % (self.C, cont), host, check=False)
             log("carried %s over to %s" % (cont, host))
-        self.rollback_tag = "%s:vps-before-%s" % (img, self.stamp)
+        self.rollback_tag = "%s:%s-before-%s" % (img, self.a.local_tag, self.stamp)
         self.dk("commit", "--pause=false", "-m", "before " + self.image_ref, self.C, self.rollback_tag, timeout=900)
-        self.dk("tag", self.image_ref, "%s:vps" % img)
+        self.dk("tag", self.image_ref, "%s:%s" % (img, self.a.local_tag))
         self.image_switched = True
         log("recreating %s from %s" % (self.C, self.image_ref))
         ok = self.restart_and_wait(action=self.recreate)
@@ -351,7 +351,7 @@ class Updater:
     def prune_images(self):
         img = self.a.image
         tags = self.dk("images", img, "--format", "{{.Tag}}").split()
-        for prefix in ("vps-before-",):
+        for prefix in (self.a.local_tag + "-before-",):
             for t in sorted(x for x in tags if x.startswith(prefix))[:-5]:
                 self.dk("rmi", "%s:%s" % (img, t), check=False)
         keep = {"sha-" + (self.fork_head or "")[:7], self.load_state().get("image_tag")}        # this one and the one running before it
@@ -463,7 +463,7 @@ class Updater:
     def rollback(self):
         if self.image_switched:
             log("ROLLING BACK to the container image saved before the switch")
-            self.dk("tag", self.rollback_tag, "%s:vps" % self.a.image)
+            self.dk("tag", self.rollback_tag, "%s:%s" % (self.a.image, self.a.local_tag))
             self.restart_and_wait(action=self.recreate)
             return
         if not self.copied:
@@ -767,6 +767,7 @@ def main():
                    "the fork's head: it is pulled (tag sha-<commit>) and the container is recreated from it, instead of files being copied into the old container")
     p.add_argument("--recreate-cmd", default="", help="image mode: command that recreates the container from the image tagged <image>:vps, "
                    "e.g. 'docker compose -f /opt/ot-live/docker-compose.yml up -d --force-recreate ot-live'")
+    p.add_argument("--local-tag", default="vps", help="image mode: the local tag the running container is created from (<image>:<tag>) and the prefix of its rollback tags. A second server on the same machine (the remaster test copy) uses its own, so the two never touch each other's images")
     p.add_argument("--force-image", action="store_true", help="image mode, test only: recreate the container even if the image is the one already deployed")
     p.add_argument("--carry", default="", help="image mode: comma-separated host_dir:container_dir pairs. The container folder's contents are copied to the host "
                    "folder (which the recreated container mounts at the same place) before the container is replaced, e.g. "
