@@ -1,7 +1,7 @@
 name: Discord commit feed
 on:
   push:
-    branches: [main]
+    branches: [main, remaster]
   workflow_dispatch:
     inputs:
       shas:
