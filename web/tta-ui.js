@@ -942,6 +942,7 @@
   const cam = el('div', 'pad', hud); cam.id = 'tta-cam'; cam.textContent = 'CAM';
   const act = el('div', 'pad', hud); act.id = 'tta-act'; act.textContent = 'ACTION';
   const tasks = el('div', 'pad', hud); tasks.id = 'tta-tasks'; tasks.textContent = 'TASKS';
+  const gags = el('div', 'pad', hud); gags.id = 'tta-gags'; gags.textContent = 'GAGS';
   const padl = el('div', 'pad', hud); padl.id = 'tta-padl'; padl.textContent = '◀';
   const padr = el('div', 'pad', hud); padr.id = 'tta-padr'; padr.textContent = '▶';
   // frames-per-second counter (the page's own animation frames, which is how often the game can draw)
@@ -981,7 +982,11 @@
     const kd = js * 0.42; Object.assign(knob.style, { width: kd + 'px', height: kd + 'px', left: (js - kd) / 2 + 'px', top: (js - kd) / 2 + 'px' });
     const jx = W - jb - Math.max(SAFE.r, 24) - 30 * sc, jy = H - jb - Math.max(SAFE.b, 16) - 130 * sc;
     place(jump, jx, jy, jb, jb);
-    place(cam, jx + (jb - cb) / 2, jy - cb - 16 * sc, cb, cb); cam.style.fontSize = cb * 0.26 + 'px';
+    // CAM and GAGS side by side, centered above JUMP
+    const gap = 10 * sc;
+    const pairX = jx + jb / 2 - cb - gap / 2;
+    place(cam, pairX, jy - cb - 16 * sc, cb, cb); cam.style.fontSize = cb * 0.26 + 'px';
+    place(gags, pairX + cb + gap, jy - cb - 16 * sc, cb, cb); gags.style.fontSize = cb * 0.24 + 'px';
     // ACTION sits lower than JUMP, nearer the thumb (players kept missing it when throwing in Field Offices), but clear of the screen's bottom edge
     place(act, jx - jb - 20 * sc, Math.min(jy + 70 * sc, H - jb - Math.max(SAFE.b, 16) - 8 * sc), jb, jb); act.style.fontSize = jb * 0.26 + 'px';
     place(fps, W / 2 - 40 * sc, Math.max(SAFE.t, 6) + 4 * sc, 80 * sc, 20 * sc); fps.style.fontSize = 13 * sc + 'px';
@@ -1028,9 +1033,19 @@
     const k = { key: 'End', code: 'End', keyCode: 35, which: 35, bubbles: true, cancelable: true };
     try { const ev = new KeyboardEvent(type, k); ev.ttaMade = true; cv.dispatchEvent(ev); } catch (e) { plog('JS| tasks key failed ' + e); }
   }
-  function tasksSet(on) { if (on === tasksOn) return; tasksOn = on; tasks.classList.toggle('on', on); tasksKey(on ? 'keydown' : 'keyup'); }
+  function tasksSet(on) { if (on === tasksOn) return; if (on) gagsSet(false); tasksOn = on; tasks.classList.toggle('on', on); tasksKey(on ? 'keydown' : 'keyup'); }
   tasks.addEventListener('click', (e) => { e.preventDefault(); gameFocus(); tasksSet(!tasksOn); });
   tasks.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // GAGS presses the game's gags key (Home) the same way: a tap shows the gag panel, the next tap hides it. Only one of TASKS/GAGS is open at a time.
+  let gagsOn = false;
+  function gagsKey(type) {
+    const cv = document.querySelector('canvas.emscripten') || document;
+    const k = { key: 'Home', code: 'Home', keyCode: 36, which: 36, bubbles: true, cancelable: true };
+    try { const ev = new KeyboardEvent(type, k); ev.ttaMade = true; cv.dispatchEvent(ev); } catch (e) { plog('JS| gags key failed ' + e); }
+  }
+  function gagsSet(on) { if (on === gagsOn) return; if (on) tasksSet(false); gagsOn = on; gags.classList.toggle('on', on); gagsKey(on ? 'keydown' : 'keyup'); }
+  gags.addEventListener('click', (e) => { e.preventDefault(); gameFocus(); gagsSet(!gagsOn); });
+  gags.addEventListener('pointerdown', (e) => e.stopPropagation());
   bindHold(padl, () => { st.pl = 1; pushInput(); }, () => { st.pl = 0; pushInput(); });
   bindHold(padr, () => { st.pr = 1; pushInput(); }, () => { st.pr = 0; pushInput(); });
   // Python tells us what to show: controls, the ACTION button, the tug-of-war buttons (same rules as the app)
@@ -1040,16 +1055,16 @@
     vis = !!+vis && !touchHidden();
     if (hudVisible && !vis) { joyReset(); st.a = st.pl = st.pr = 0; pushInput(); }
     hudVisible = vis;
-    if (!+uiArgs[0] || (!vis && !padUsed)) tasksSet(false);   // (a controller's Y still opens the task list with the controls hidden)
-    [joy, jump, cam, tasks].forEach((n) => { n.style.display = vis ? '' : 'none'; });
+    if (!+uiArgs[0] || (!vis && !padUsed)) { tasksSet(false); gagsSet(false); }   // (a controller's Y/Select still opens the tasks/gags list with the controls hidden)
+    [joy, jump, cam, tasks, gags].forEach((n) => { n.style.display = vis ? '' : 'none'; });
     act.style.display = (vis && +action) ? '' : 'none';
     const tg = vis && +tug;
     padl.style.display = padr.style.display = tg ? '' : 'none';
   };
-  [joy, jump, cam, tasks, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
+  [joy, jump, cam, tasks, gags, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
 
   // Game controller (standard layout, e.g. Android handhelds): presses the on-screen controls. Left stick or d-pad is the stick,
-  // A is JUMP, B is ACTION, X is CAM, Y is TASKS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
+  // A is JUMP, B is ACTION, X is CAM, Y is TASKS, Select is GAGS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
   // the player hid them), and not while typing. Like a keyboard, using one hides the on-screen controls (On-screen controls: Auto).
   let padPrev = [], padSeen = false, padUsed = false;
   requestAnimationFrame(function padPoll() {
@@ -1070,9 +1085,10 @@
     for (const k in n) if (n[k] !== gp[k]) { gp[k] = n[k]; ch = true; }
     if (ch) pushInput();
     an.pad = on ? shape(ax(0), -ax(1)) : [0, 0]; pushAnalog();
-    const now = [btn(2), btn(3)];
+    const now = [btn(2), btn(3), btn(8)];
     if (now[0] && !padPrev[0]) T.camN++;
     if (now[1] && !padPrev[1]) { gameFocus(); tasksSet(!tasksOn); }
+    if (now[2] && !padPrev[2]) { gameFocus(); gagsSet(!gagsOn); }
     padPrev = now;
   });
 
