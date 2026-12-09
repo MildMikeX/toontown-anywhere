@@ -70,6 +70,13 @@ the old files back, restarts again, publishes nothing, and says so in Discord. I
 - Test copy on the Zima: same script with `--root /DATA/AppData/ot-test --container ot-test --port 7381` (add `--simulate-failure` to watch a rollback).
 - Cloudflare does not need purging: `packs.json` is not cached and a changed pack has a new size (part of the players' cache key).
 
+**What the update syncs into the container:** the code folders `otp/`, `toontown/`, `otpy/`, the two DC files, and these single files
+(`EXTRA_FILES` in `nightly_update.py`): `etc/twhitelist.dat`, `etc/Configrc.prc`, `docker/live.prc` (as `etc/live.prc`),
+`docker/auth_service.py`, `wsbridge.py`, `discord_status.py`, `mod.html`, `run.sh` (into `/ot/`), and `docker/nginx.conf` (as the running
+`/etc/nginx/conf.d/default.conf`; `/ot/nginx.conf` is only the build-time copy). A container restart applies all of them. **Not** synced:
+`astron/` configs, `docker/Dockerfile`, installed packages, and the other containers (`ot-bugs`, `ot-status`, `ot-logs`): those need an
+image rebuild or a manual step. Rollback restores every file it touched, including the ones outside `/ot/src`.
+
 ### Dev updates itself after a merge (Zima, every minute)
 
 The dev server (`ot-test`, port 7381) follows the fork's `anywhere` branch and the resources repo. `ops/nightly/dev_poll.sh` runs from
@@ -81,6 +88,7 @@ restarted, checked dev server.
 
 - Log: `/DATA/AppData/ot-test/nightly/poll.log` (and `nightly/logs/`). Stop it: `crontab -l`, then remove the line.
 - Dev has no Discord webhook, so a failure is only in the log.
+- Dev skips `etc/live.prc` (its copy has an extra `login-token-required 1` line) and `/ot/run.sh` (dev bind-mounts its own).
 - Resources are not extracted into dev's server folder (it mounts the old live folder for those); the resource *packs* are updated.
 - To test a branch on dev: `DEV_BRANCH=<branch> sh /DATA/AppData/ot-test/nightly/dev_poll.sh` (stop cron first, or it puts `anywhere` back
   within a minute).

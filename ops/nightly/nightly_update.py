@@ -35,6 +35,25 @@ import zipfile
 
 CODE_DIRS = ["otp", "toontown", "otpy"]
 DC_FILES = ["etc/otp.dc", "etc/toon.dc"]            # the order Astron reads them in
+# Single files that also live in the container, outside the code folders: (path in the fork, where it goes). A destination that does not start
+# with / is under /ot/src. (The image gets these from docker/Dockerfile's COPY lines; /ot/nginx.conf is only the build-time source of the
+# nginx config, the running one is /etc/nginx/conf.d/default.conf.)
+EXTRA_FILES = [
+    ("etc/twhitelist.dat", "etc/twhitelist.dat"),
+    ("etc/Configrc.prc", "etc/Configrc.prc"),
+    ("docker/live.prc", "etc/live.prc"),
+    ("docker/auth_service.py", "/ot/auth_service.py"),
+    ("docker/wsbridge.py", "/ot/wsbridge.py"),
+    ("docker/discord_status.py", "/ot/discord_status.py"),
+    ("docker/mod.html", "/ot/mod.html"),
+    ("docker/run.sh", "/ot/run.sh"),
+    ("docker/nginx.conf", "/etc/nginx/conf.d/default.conf"),
+]
+
+
+def dest_path(key):
+    """Where a file named `key` (a path under /ot/src, or an absolute one) lives in the container."""
+    return key if key.startswith("/") else "/ot/src/" + key
 MANIFEST_PY = r'''
 import hashlib, json, os, sys
 out = {}
@@ -158,11 +177,24 @@ class Updater:
                         out[os.path.relpath(fp, self.fork).replace(os.sep, "/")] = md5_file(fp)
         for p in DC_FILES:
             out[p] = md5_file(os.path.join(self.fork, p))
+        for src, key in self.extras():
+            out[key] = md5_file(os.path.join(self.fork, src))
         return out
+
+    def extras(self):
+        skip = [s for s in self.a.skip.split(",") if s]
+        return [(s, k) for s, k in EXTRA_FILES if k not in skip and os.path.exists(os.path.join(self.fork, s))]
+
+    def source_of(self, key):
+        """The file in the fork checkout that goes to `key`."""
+        for s, k in EXTRA_FILES:
+            if k == key:
+                return os.path.join(self.fork, s)
+        return os.path.join(self.fork, key)
 
     def diff_code(self):
         want = self.fork_manifest()
-        have = self.container_manifest(CODE_DIRS + DC_FILES)
+        have = self.container_manifest(CODE_DIRS + DC_FILES + [k for s, k in self.extras()])
         self.changed_code = sorted(f for f, m in want.items() if have.get(f) != m)
         self.created = [f for f in self.changed_code if f not in have]
         self.dc_changed = any(f in self.changed_code for f in DC_FILES)
@@ -247,22 +279,24 @@ class Updater:
     def snapshot_and_copy(self):
         have = [f for f in self.changed_code if f not in self.created]
         self.rollback_tar = os.path.join(self.work, "rollback-%s.tar" % self.stamp)
-        data = self.dk("exec", "-i", self.C, "tar", "-cf", "-", "-C", "/ot/src", "-T", "-", input="\n".join(have).encode(), binary=True) if have else b""
+        # (tar names are relative to / in both directions, so files under /ot/src and the few outside it travel the same way)
+        names = "\n".join(dest_path(f).lstrip("/") for f in have)
+        data = self.dk("exec", "-i", self.C, "tar", "-cf", "-", "-C", "/", "-T", "-", input=names.encode(), binary=True) if have else b""
         open(self.rollback_tar, "wb").write(data)
         buf = io.BytesIO()
         now = int(time.time())
         with tarfile.open(fileobj=buf, mode="w") as t:
             for f in self.changed_code:
-                full = os.path.join(self.fork, f)
-                ti = tarfile.TarInfo(f)
+                full = self.source_of(f)
+                ti = tarfile.TarInfo(dest_path(f).lstrip("/"))
                 ti.size = os.path.getsize(full)
-                ti.mode, ti.uid, ti.gid, ti.mtime = 0o644, 0, 0, now
+                ti.mode, ti.uid, ti.gid, ti.mtime = (0o755 if f.endswith(".sh") else 0o644), 0, 0, now
                 with open(full, "rb") as fh:
                     t.addfile(ti, fh)
-        self.dk("cp", "-", "%s:/ot/src/" % self.C, input=buf.getvalue(), timeout=600)
+        self.dk("cp", "-", "%s:/" % self.C, input=buf.getvalue(), timeout=600)
         self.copied = True
         got = self.container_manifest(self.changed_code)
-        bad = [f for f in self.changed_code if got.get(f) != md5_file(os.path.join(self.fork, f))]
+        bad = [f for f in self.changed_code if got.get(f) != md5_file(self.source_of(f))]
         if bad:
             raise Fail("files did not arrive intact: %s" % ", ".join(bad[:5]))
         log("copied %d code files into %s and checked them" % (len(self.changed_code), self.C))
@@ -272,9 +306,9 @@ class Updater:
             return
         log("ROLLING BACK the code files")
         if self.created:
-            self.dk("exec", self.C, "rm", "-f", *["/ot/src/" + f for f in self.created], check=False)
+            self.dk("exec", self.C, "rm", "-f", *[dest_path(f) for f in self.created], check=False)
         if self.rollback_tar and os.path.getsize(self.rollback_tar):
-            self.dk("cp", "-", "%s:/ot/src/" % self.C, input=open(self.rollback_tar, "rb").read(), check=False)
+            self.dk("cp", "-", "%s:/" % self.C, input=open(self.rollback_tar, "rb").read(), check=False)
         self.restart_and_wait()
 
     def restart_and_wait(self, timeout=900):
@@ -509,6 +543,7 @@ def main():
     p.add_argument("--fork-branch", default="anywhere")
     p.add_argument("--resources-url", default="https://github.com/lPuffyy/toontown-anywhere-resources")
     p.add_argument("--only-if-changed", action="store_true", help="do nothing (no restart, no post) when neither the code nor the resources changed; for the dev poller")
+    p.add_argument("--skip", default="", help="comma-separated EXTRA_FILES destinations not to sync, e.g. /ot/run.sh (dev bind-mounts its own)")
     p.add_argument("--label", default="Nightly", help="name used in the Discord messages, e.g. 'Dev'")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--simulate-failure", action="store_true", help="test only: fail after the checks, to see the rollback work")

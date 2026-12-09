@@ -23,5 +23,5 @@ echo "$now" > "$WORK/polled"
 echo "$(date '+%F %T') new head: $now" >> "$WORK/poll.log"
 mkdir -p /tmp/dc
 DOCKER_CONFIG=/tmp/dc python3 "$WORK/nightly_update.py" --root "$ROOT" --container ot-test --port 7381 \
-    --fork-branch "$BRANCH" --only-if-changed --label Dev >> "$WORK/poll.log" 2>&1
+    --fork-branch "$BRANCH" --skip /ot/run.sh,etc/live.prc --only-if-changed --label Dev >> "$WORK/poll.log" 2>&1
 echo "$(date '+%F %T') update finished with exit code $?" >> "$WORK/poll.log"
