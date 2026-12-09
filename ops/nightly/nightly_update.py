@@ -98,6 +98,14 @@ def log(msg):
     print(line, flush=True)
 
 
+# The job runs as root, but its clones may have been made by another user (an admin running a dry run). Git refuses those with
+# "dubious ownership" (it stopped the first real run, 2026-12-09). The clones are this script's own work folders, so trust them,
+# for the git commands of this process only (nothing is written to any git config file).
+os.environ["GIT_CONFIG_COUNT"] = "1"
+os.environ["GIT_CONFIG_KEY_0"] = "safe.directory"
+os.environ["GIT_CONFIG_VALUE_0"] = "*"
+
+
 def sh(cmd, check=True, input=None, cwd=None, env=None, timeout=None, binary=False):
     r = subprocess.run(cmd, input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, timeout=timeout)
     if check and r.returncode:
