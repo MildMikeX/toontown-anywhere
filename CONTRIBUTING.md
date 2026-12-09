@@ -18,23 +18,27 @@ repository only.
 
 | | Where | Who deploys | Purpose |
 |---|---|---|---|
-| **Dev** | the Zima, port 7381 (`http://192.168.40.134:7381/play/`, home network) | the maintainer | try a change with real clients before players see it |
+| **Dev** | the Zima, port 7381 (`http://192.168.40.134:7381/play/`, home network) | **automatic, within about two minutes of a merge** | see a merged change running with real clients |
 | **Live** | ts1, `https://toontown.puffsco.com/` | **automatic, nightly at 04:00 Central** | players |
 
-Only the maintainer has server access. You never need SSH to contribute: open a pull request and the maintainer puts it on dev.
+Only the maintainer has server access. You never need SSH to contribute: open a pull request, and once it is merged it is on dev
+within minutes and on live that night.
 
 ## How a change gets to players
 
 1. **Branch** from `anywhere` (code) or `main` (web/ops). One topic per branch, for example `fix/tug-of-war-score`.
-2. **Open a pull request** into the same branch you started from. Describe what you changed, why, and how you tested it.
-3. **Review**: the maintainer reads it. Anything that touches the network protocol, accounts, or the DC files gets extra care.
-4. **Dev test**: the maintainer deploys it to dev and plays it. This is the gate. Do not ask for a merge before it has been seen working there.
-5. **Merge**. The nightly job at 04:00 Central pulls `anywhere` and the resources repo, copies the changes into the live server,
-   restarts it, checks that the server and the client pack agree, and only then publishes. If the check fails it rolls back by itself and
-   posts the failure to Discord.
+2. **Open a pull request** into the same branch you started from. Describe what you changed, why, and how you tested it. The automatic
+   checks run on it (see Testing).
+3. **Review**: the maintainer reads it. Anything that touches the network protocol, accounts, or the DC files gets extra care. Review is the
+   gate, so a pull request should be tested as far as you can before it is opened.
+4. **Merge**. Within about two minutes the dev server pulls the new `anywhere` head, copies the changed files in, restarts, checks that the
+   server and the client pack agree, and publishes the pack (the log is `nightly/poll.log` on the Zima). Nothing happens if only docs changed.
+5. **Live, that night.** At 04:00 Central the live server does the same thing, plus a database backup first. If the server does not come
+   back, or the check fails, it rolls back by itself and posts the failure to Discord.
 
-**Important:** merging into `anywhere` means the change ships at the next 04:00 run. Treat a merge as a release.
-`/opt/ot-live/nightly/HOLD` on ts1 pauses the update (restart only); the maintainer uses it when something needs more testing.
+**Important:** a merge into `anywhere` is on its way to players. Dev is the safety net between the merge and 04:00: play the change there
+the same day. If something is wrong, the maintainer puts a `HOLD` file on ts1 (`/opt/ot-live/nightly/HOLD`), which makes that night's run
+restart only, and a fix or a revert gets merged. Reverting a merge is a normal, welcome thing to do.
 
 ## Rules that have bitten us
 

@@ -70,6 +70,21 @@ the old files back, restarts again, publishes nothing, and says so in Discord. I
 - Test copy on the Zima: same script with `--root /DATA/AppData/ot-test --container ot-test --port 7381` (add `--simulate-failure` to watch a rollback).
 - Cloudflare does not need purging: `packs.json` is not cached and a changed pack has a new size (part of the players' cache key).
 
+### Dev updates itself after a merge (Zima, every minute)
+
+The dev server (`ot-test`, port 7381) follows the fork's `anywhere` branch and the resources repo. `ops/nightly/dev_poll.sh` runs from
+the `colton` crontab on the Zima every minute (`* * * * * /bin/sh /DATA/AppData/ot-test/nightly/dev_poll.sh`). It asks GitHub for the two
+heads (`git ls-remote`, nothing is cloned) and, only when one moved, runs `nightly_update.py --only-if-changed --label Dev`: the same
+update the live server gets at night, but it does nothing (no restart) when no server code, code pack or resource pack changed. A new head
+is recorded before the update runs, so a commit that fails is tried once and not every minute. About 80 seconds from a code merge to a
+restarted, checked dev server.
+
+- Log: `/DATA/AppData/ot-test/nightly/poll.log` (and `nightly/logs/`). Stop it: `crontab -l`, then remove the line.
+- Dev has no Discord webhook, so a failure is only in the log.
+- Resources are not extracted into dev's server folder (it mounts the old live folder for those); the resource *packs* are updated.
+- To test a branch on dev: `DEV_BRANCH=<branch> sh /DATA/AppData/ot-test/nightly/dev_poll.sh` (stop cron first, or it puts `anywhere` back
+  within a minute).
+
 ## Everyday
 
 ### Start, stop, restart

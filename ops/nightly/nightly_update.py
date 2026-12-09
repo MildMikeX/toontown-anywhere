@@ -455,6 +455,10 @@ class Updater:
             log("dry run: stopping here")
             print("\n".join(self.summary_lines()))
             return 0
+        if self.a.only_if_changed and not (self.changed_code or self.res_changed or self.new_pack):
+            log("nothing changed: no restart")
+            json.dump({"head": self.fork_head, "time": time.time()}, open(os.path.join(self.work, "state.json"), "w"))
+            return 0
         self.backup()
         try:
             self.extract_resources()
@@ -482,11 +486,11 @@ class Updater:
                 self.rollback()
             except Exception as e2:
                 log("rollback problem: %s" % e2)
-            self.post("**Nightly update FAILED, code rolled back, nothing published.** %s\n%s" % (e, "\n".join(self.summary_lines())), "\n".join(LOG))
+            self.post("**%s update FAILED, code rolled back, nothing published.** %s\n%s" % (self.a.label, e, "\n".join(self.summary_lines())), "\n".join(LOG))
             return 1
         if update:
             json.dump({"head": self.fork_head, "time": time.time()}, open(os.path.join(self.work, "state.json"), "w"))
-        self.post("**Nightly restart done.** Server is up with all three districts.\n%s\n%s" % ("\n".join(self.summary_lines()), "\n".join(self.notes)),
+        self.post("**%s restart done.** Server is up with all three districts.\n%s\n%s" % (self.a.label, "\n".join(self.summary_lines()), "\n".join(self.notes)),
                   "\n".join(LOG) if self.warnings or self.notes else None)
         return 0
 
@@ -504,6 +508,8 @@ def main():
     p.add_argument("--fork-url", default="https://github.com/lPuffyy/open-toontown-anywhere")
     p.add_argument("--fork-branch", default="anywhere")
     p.add_argument("--resources-url", default="https://github.com/lPuffyy/toontown-anywhere-resources")
+    p.add_argument("--only-if-changed", action="store_true", help="do nothing (no restart, no post) when neither the code nor the resources changed; for the dev poller")
+    p.add_argument("--label", default="Nightly", help="name used in the Discord messages, e.g. 'Dev'")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--simulate-failure", action="store_true", help="test only: fail after the checks, to see the rollback work")
     a = p.parse_args()
