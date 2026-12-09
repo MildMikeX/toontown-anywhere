@@ -21,6 +21,11 @@ class _DeviceSettings:
     def get(self, rowId):
         return str(T.devGet(rowId))
 
+    def chatInsets(self):
+        """Touch overlay extents in aspect2d units beyond the screen's safe anchors."""
+        measure = getattr(T, 'chatInsets', None)
+        return tuple(map(float, str(measure()).split(','))) if callable(measure) else (0.0, 0.0, 0.0)
+
     def set(self, rowId, value):
         T.devSet(rowId, str(value))
 
