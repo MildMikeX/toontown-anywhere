@@ -77,6 +77,17 @@ the old files back, restarts again, publishes nothing, and says so in Discord. I
 `astron/` configs, `docker/Dockerfile`, installed packages, and the other containers (`ot-bugs`, `ot-status`, `ot-logs`): those need an
 image rebuild or a manual step. Rollback restores every file it touched, including the ones outside `/ot/src`.
 
+**Where the update reports go (three separate Discord channels).** Each is its own webhook, so they can be muted or restricted separately:
+
+| Channel | Webhook | What it gets |
+|---|---|---|
+| Commits | GitHub secret `DISCORD_WEBHOOK` (both repositories, `discord-commits.yml`) | one post per push to `main` / `anywhere` |
+| Updates | file `/opt/ot-live/nightly/updates_webhook` on ts1, `/DATA/AppData/ot-test/nightly/updates_webhook` on the Zima | the nightly (live) and dev update reports: what was merged, what changed, restart done, or FAILED with the log. The dev ones start with "Dev" |
+| Errors | file `/opt/ot-live/logfwd/log_webhook` on ts1 | the hourly error digest, plus a copy of every update FAILURE |
+
+Create a webhook in the updates channel (Channel settings, Integrations, Webhooks) and put its address in the file, one line, nothing else.
+With no updates file the reports go to the errors webhook as before (live) or nowhere (dev). The files are secrets: not in git.
+
 ### Image mode: the server is the image GitHub builds (dev now, live when enabled)
 
 GitHub builds the full server image for every commit on `anywhere` (about 40 seconds, `ghcr.io/lpuffyy/open-toontown-anywhere:sha-<commit>`;

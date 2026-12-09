@@ -547,13 +547,25 @@ class Updater:
                 self.dk("rmi", "%s:%s" % (img, t), check=False)
 
     # ---- reporting ----------------------------------------------------------------------------------------------------------
-    def post(self, text, attach=None):
+    @staticmethod
+    def read_url(path):
         try:
-            url = open(self.a.webhook_file).read().strip()
+            return open(path).read().strip() if path else ""
         except OSError:
-            return
-        if not url:
-            return
+            return ""
+
+    def post(self, text, attach=None, alert=False):
+        """Post to the updates channel (--updates-webhook-file); a failure (alert=True) also goes to the error channel (--webhook-file).
+        With no updates webhook set, everything goes to the --webhook-file one, as before."""
+        updates, errors = self.read_url(self.a.updates_webhook_file), self.read_url(self.a.webhook_file)
+        urls = [updates or errors]
+        if alert and errors and errors not in urls:
+            urls.append(errors)
+        for url in urls:
+            if url:
+                self.send(url, text, attach)
+
+    def send(self, url, text, attach=None):
         boundary = "----nightly%d" % int(time.time())
         crlf = "\r\n"
         meta = json.dumps({"content": text[:1900], "allowed_mentions": {"parse": []}})
@@ -657,7 +669,7 @@ class Updater:
                 self.rollback()
             except Exception as e2:
                 log("rollback problem: %s" % e2)
-            self.post("**%s update FAILED, code rolled back, nothing published.** %s\n%s" % (self.a.label, e, "\n".join(self.summary_lines())), "\n".join(LOG))
+            self.post("**%s update FAILED, code rolled back, nothing published.** %s\n%s" % (self.a.label, e, "\n".join(self.summary_lines())), "\n".join(LOG), alert=True)
             return 1
         if update:
             self.save_state()
@@ -672,7 +684,9 @@ def main():
     p.add_argument("--container", required=True)
     p.add_argument("--port", type=int, required=True, help="the port the game answers on, on this machine")
     p.add_argument("--work", help="default: <root>/nightly")
-    p.add_argument("--webhook-file", default="")
+    p.add_argument("--webhook-file", default="", help="Discord webhook for errors (the error digest channel); also gets a copy of every failure")
+    p.add_argument("--updates-webhook-file", default="", help="Discord webhook for the update reports (its own channel, apart from the commit feed and "
+                   "the error digest). If the file is missing or empty, the reports go to --webhook-file instead")
     p.add_argument("--backup-cmd", default="", help="command that backs up the database, e.g. 'systemctl start ot-backup.service'")
     p.add_argument("--commit-image", default="", help="image name to save the updated container as (…:vps)")
     p.add_argument("--image", default="", help="IMAGE MODE: the GitHub image name (ghcr.io/lpuffyy/open-toontown-anywhere). The server becomes the image built for "

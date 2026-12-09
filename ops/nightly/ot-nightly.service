@@ -6,4 +6,4 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 TimeoutStartSec=3600
-ExecStart=/usr/bin/python3 /opt/ot-live/nightly/nightly_update.py --root /opt/ot-live --container ot-live --port 7380 --webhook-file /opt/ot-live/logfwd/log_webhook --backup-cmd "systemctl start ot-backup.service" --commit-image ghcr.io/lpuffyy/open-toontown-anywhere --resources-dir /opt/ot-live/src/resources
+ExecStart=/usr/bin/python3 /opt/ot-live/nightly/nightly_update.py --root /opt/ot-live --container ot-live --port 7380 --webhook-file /opt/ot-live/logfwd/log_webhook --updates-webhook-file /opt/ot-live/nightly/updates_webhook --backup-cmd "systemctl start ot-backup.service" --commit-image ghcr.io/lpuffyy/open-toontown-anywhere --resources-dir /opt/ot-live/src/resources
