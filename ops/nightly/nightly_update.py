@@ -85,6 +85,10 @@ class Fail(Exception):
     pass
 
 
+class NotReady(Fail):
+    """The GitHub build of this commit is not published yet (image mode)."""
+
+
 LOG = []
 
 
@@ -134,6 +138,9 @@ class Updater:
         self.rollback_tar = None
         self.created = []               # files that did not exist in the container before this run
         self.copied = False
+        self.image_changed = False      # image mode: the running server must be replaced by the image built for the fork's head
+        self.image_switched = False
+        self.image_ref = self.image_id = self.rollback_tag = None
 
     # ---- docker -------------------------------------------------------------------------------------------------------------
     def dk(self, *args, input=None, check=True, binary=False, timeout=None):
@@ -199,6 +206,81 @@ class Updater:
         self.created = [f for f in self.changed_code if f not in have]
         self.dc_changed = any(f in self.changed_code for f in DC_FILES)
         log("server code: %d files differ from the running container%s" % (len(self.changed_code), " (DC files changed)" if self.dc_changed else ""))
+
+    # ---- image mode: the server is the image GitHub built for this commit, not files copied into the old container ----------------
+    SERVER_PATHS = ["otp", "toontown", "otpy", "etc", "docker", "astron", "linux", "requirements.txt", ".dockerignore"]
+
+    def load_state(self):
+        try:
+            return json.load(open(os.path.join(self.work, "state.json")))
+        except (OSError, ValueError):
+            return {}
+
+    def save_state(self):
+        st = self.load_state()
+        st.update({"head": self.fork_head, "time": time.time()})
+        if self.a.image and self.image_ref:
+            st.update({"image_head": self.fork_head, "image_tag": self.image_ref.rsplit(":", 1)[1], "image_id": self.image_id})
+        json.dump(st, open(os.path.join(self.work, "state.json"), "w"))
+
+    def diff_image(self):
+        """Pull the image built for the fork's head and decide whether the running server differs from it."""
+        tag = "sha-" + self.fork_head[:7]
+        ref = "%s:%s" % (self.a.image, tag)
+        r = subprocess.run(["docker", "pull", "-q", ref], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
+        if r.returncode:
+            raise NotReady("the image for %s is not available yet (%s)" % (self.fork_head[:7], r.stderr.decode("utf-8", "replace").strip()[-200:]))
+        self.image_ref = ref
+        self.image_id = self.dk("image", "inspect", ref, "--format", "{{.Id}}").strip()
+        old = self.load_state().get("image_head")
+        changed = True
+        if old:
+            r = subprocess.run(["git", "diff", "--name-only", old, self.fork_head, "--"] + self.SERVER_PATHS, cwd=self.fork,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if r.returncode == 0:
+                names = r.stdout.decode().split()
+                changed = bool(names)
+                self.changed_code = names            # the files that differ from what was deployed last time (for the report)
+        if self.a.force_image:
+            changed = True
+        self.image_changed = changed
+        mine = self.container_manifest(DC_FILES)
+        self.dc_changed = any(mine.get(f) != md5_file(os.path.join(self.fork, f)) for f in DC_FILES)
+        log("server image %s: %s%s" % (tag, "differs from what is running (%d files)" % len(self.changed_code) if changed and old else
+                                       "first switch to the GitHub image" if changed else "same as what is running",
+                                       " (DC files changed)" if self.dc_changed and changed else ""))
+
+    def recreate(self):
+        sh(self.a.recreate_cmd.split(), timeout=600)
+
+    def deploy_image(self):
+        """Save the running container (for a rollback), point :vps at the new image, recreate the container from it."""
+        img = self.a.image
+        # Some runtime data is written inside the container, outside every mounted folder (parties, caroling progress). A recreated
+        # container would start without it, so copy it to the folders that are mounted into the new container first (see --carry).
+        for pair in [x for x in self.a.carry.split(",") if x]:
+            host, cont = pair.split(":", 1)
+            os.makedirs(host, exist_ok=True)
+            self.dk("cp", "%s:%s/." % (self.C, cont), host, check=False)
+            log("carried %s over to %s" % (cont, host))
+        self.rollback_tag = "%s:vps-before-%s" % (img, self.stamp)
+        self.dk("commit", "--pause=false", "-m", "before " + self.image_ref, self.C, self.rollback_tag, timeout=900)
+        self.dk("tag", self.image_ref, "%s:vps" % img)
+        self.image_switched = True
+        log("recreating %s from %s" % (self.C, self.image_ref))
+        ok = self.restart_and_wait(action=self.recreate)
+        return ok
+
+    def prune_images(self):
+        img = self.a.image
+        tags = self.dk("images", img, "--format", "{{.Tag}}").split()
+        for prefix in ("vps-before-",):
+            for t in sorted(x for x in tags if x.startswith(prefix))[:-5]:
+                self.dk("rmi", "%s:%s" % (img, t), check=False)
+        keep = {"sha-" + (self.fork_head or "")[:7], self.load_state().get("image_tag")}        # this one and the one running before it
+        for t in tags:
+            if t.startswith("sha-") and t not in keep:
+                self.dk("rmi", "%s:%s" % (img, t), check=False)
 
     def diff_resources(self):
         for f in sorted(os.listdir(self.res)):
@@ -302,6 +384,11 @@ class Updater:
         log("copied %d code files into %s and checked them" % (len(self.changed_code), self.C))
 
     def rollback(self):
+        if self.image_switched:
+            log("ROLLING BACK to the container image saved before the switch")
+            self.dk("tag", self.rollback_tag, "%s:vps" % self.a.image)
+            self.restart_and_wait(action=self.recreate)
+            return
         if not self.copied:
             return
         log("ROLLING BACK the code files")
@@ -311,11 +398,14 @@ class Updater:
             self.dk("cp", "-", "%s:/" % self.C, input=open(self.rollback_tar, "rb").read(), check=False)
         self.restart_and_wait()
 
-    def restart_and_wait(self, timeout=900):
+    def restart_and_wait(self, timeout=900, action=None):
         # set the old logs aside first: a start-up touches them before it empties them, so an old "Done." line would look like a new one
         self.dk("exec", self.C, "sh", "-c", "cd /ot/data/logs && for f in ud ai1 ai2 ai3; do [ -f $f.log ] && mv -f $f.log $f.log.prev; done; true", check=False)
         started = int(time.time())
-        self.dk("restart", self.C, timeout=300)
+        if action:
+            action()                       # image mode: recreate the container from the new image instead of restarting the old one
+        else:
+            self.dk("restart", self.C, timeout=300)
         deadline = time.time() + timeout
         script = ('for f in ai1 ai2 ai3; do p=/ot/data/logs/$f.log; if [ -f $p ] && [ $(stat -c %%Y $p) -ge %d ] && '
                   'grep -aq "ToontownAIRepository: Done" $p; then echo ok; fi; done; '
@@ -462,6 +552,9 @@ class Updater:
         lines = []
         if self.fork_head:
             lines.append("Code: fork `%s`, %d server files changed%s" % (self.fork_head[:7], len(self.changed_code), ", DC changed" if self.dc_changed else ""))
+        if self.a.image:
+            lines.append("Server: " + ("recreated from the GitHub image `%s`" % self.image_ref.rsplit(":", 1)[1] if self.image_changed and self.image_ref
+                                       else "image unchanged"))
         lines.append("Client code pack: " + ("new version published" if self.new_pack else "unchanged"))
         lines.append("Resource packs: " + (", ".join(self.res_changed) if self.res_changed else "unchanged"))
         if self.warnings:
@@ -478,30 +571,38 @@ class Updater:
         if update:
             try:
                 self.fetch()
-                self.diff_code()
+                if self.a.image:
+                    self.diff_image()
+                else:
+                    self.diff_code()
                 self.diff_resources()
                 self.build_pack()
             except Fail as e:
                 log("could not prepare the update: %s" % e)
+                if isinstance(e, NotReady) and self.a.only_if_changed:
+                    return 3                      # the dev poller tries again in a minute (the GitHub build takes under a minute)
                 self.notes.append("Update skipped: %s" % e)
-                self.changed_code, self.res_changed, self.new_pack, self.dc_changed = [], [], None, False
+                self.changed_code, self.res_changed, self.new_pack, self.dc_changed, self.image_changed = [], [], None, False, False
         if self.a.dry_run:
             log("dry run: stopping here")
             print("\n".join(self.summary_lines()))
             return 0
-        if self.a.only_if_changed and not (self.changed_code or self.res_changed or self.new_pack):
+        if self.a.only_if_changed and not (self.changed_code or self.res_changed or self.new_pack or self.image_changed):
             log("nothing changed: no restart")
-            json.dump({"head": self.fork_head, "time": time.time()}, open(os.path.join(self.work, "state.json"), "w"))
+            self.save_state()
             return 0
         self.backup()
         try:
             self.extract_resources()
-            if self.changed_code:
-                self.snapshot_and_copy()
-            ok = self.restart_and_wait()
-            if not ok and not self.changed_code:
-                log("not up after the restart, trying once more")
+            if self.image_changed:
+                ok = self.deploy_image()
+            else:
+                if self.changed_code and not self.a.image:
+                    self.snapshot_and_copy()
                 ok = self.restart_and_wait()
+                if not ok and not self.changed_code:
+                    log("not up after the restart, trying once more")
+                    ok = self.restart_and_wait()
             if not ok:
                 raise Fail("the server did not come up after the restart")
             if update:
@@ -513,7 +614,10 @@ class Updater:
                 if self.a.simulate_failure:
                     raise Fail("simulated failure (test of the rollback)")
                 self.publish()
-                self.commit_image()
+                if self.a.image:
+                    self.prune_images()
+                else:
+                    self.commit_image()
         except Exception as e:
             log("FAILED: %s" % e)
             try:
@@ -523,7 +627,7 @@ class Updater:
             self.post("**%s update FAILED, code rolled back, nothing published.** %s\n%s" % (self.a.label, e, "\n".join(self.summary_lines())), "\n".join(LOG))
             return 1
         if update:
-            json.dump({"head": self.fork_head, "time": time.time()}, open(os.path.join(self.work, "state.json"), "w"))
+            self.save_state()
         self.post("**%s restart done.** Server is up with all three districts.\n%s\n%s" % (self.a.label, "\n".join(self.summary_lines()), "\n".join(self.notes)),
                   "\n".join(LOG) if self.warnings or self.notes else None)
         return 0
@@ -538,6 +642,14 @@ def main():
     p.add_argument("--webhook-file", default="")
     p.add_argument("--backup-cmd", default="", help="command that backs up the database, e.g. 'systemctl start ot-backup.service'")
     p.add_argument("--commit-image", default="", help="image name to save the updated container as (…:vps)")
+    p.add_argument("--image", default="", help="IMAGE MODE: the GitHub image name (ghcr.io/lpuffyy/open-toontown-anywhere). The server becomes the image built for "
+                   "the fork's head: it is pulled (tag sha-<commit>) and the container is recreated from it, instead of files being copied into the old container")
+    p.add_argument("--recreate-cmd", default="", help="image mode: command that recreates the container from the image tagged <image>:vps, "
+                   "e.g. 'docker compose -f /opt/ot-live/docker-compose.yml up -d --force-recreate ot-live'")
+    p.add_argument("--force-image", action="store_true", help="image mode, test only: recreate the container even if the image is the one already deployed")
+    p.add_argument("--carry", default="", help="image mode: comma-separated host_dir:container_dir pairs. The container folder's contents are copied to the host "
+                   "folder (which the recreated container mounts at the same place) before the container is replaced, e.g. "
+                   "/opt/ot-live/src/party_data:/ot/src/party_data")
     p.add_argument("--resources-dir", default="", help="the server's own resources folder to extract changed files into ('' = skip)")
     p.add_argument("--fork-url", default="https://github.com/lPuffyy/open-toontown-anywhere")
     p.add_argument("--fork-branch", default="anywhere")
@@ -548,6 +660,8 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--simulate-failure", action="store_true", help="test only: fail after the checks, to see the rollback work")
     a = p.parse_args()
+    if a.image and not a.recreate_cmd:
+        p.error("--image needs --recreate-cmd")
     a.work = a.work or os.path.join(a.root, "nightly")
     os.makedirs(os.path.join(a.work, "logs"), exist_ok=True)
     lock = open(os.path.join(a.work, "lock"), "w")

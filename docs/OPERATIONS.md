@@ -77,6 +77,29 @@ the old files back, restarts again, publishes nothing, and says so in Discord. I
 `astron/` configs, `docker/Dockerfile`, installed packages, and the other containers (`ot-bugs`, `ot-status`, `ot-logs`): those need an
 image rebuild or a manual step. Rollback restores every file it touched, including the ones outside `/ot/src`.
 
+### Image mode: the server is the image GitHub builds (dev now, live when enabled)
+
+GitHub builds the full server image for every commit on `anywhere` (about 40 seconds, `ghcr.io/lpuffyy/open-toontown-anywhere:sha-<commit>`;
+the package is public, no login needed). In **image mode** (`nightly_update.py --image ... --recreate-cmd ... --carry ...`) the update pulls the
+image for the fork's head, saves the running container as `...:vps-before-<time>` (the rollback), tags the new image `:vps`, and
+recreates the container from it, so Dockerfile edits, Astron configs, installed packages and every file in the repo apply, not only the
+synced list above. It only recreates when something under `otp toontown otpy etc docker astron linux requirements.txt .dockerignore`
+changed since the last deployed commit (`image_head` in `state.json`); otherwise it just restarts. If the image for the commit is not
+published yet it exits with code 3 (the dev poller tries again each minute for up to 30 minutes). Failure rolls back by re-tagging the saved
+image as `:vps` and recreating.
+
+- **Runtime data inside the container.** The game writes `party_data/` (parties) and `holiday_data/` (caroling progress) inside the
+  container, outside every mounted folder. A recreated container would start without them, so `--carry host:container` copies them out just
+  before the switch and the compose file mounts those host folders (live: `/opt/ot-live/src/party_data`, `holiday_data`; dev: `$ROOT/src/...`).
+  Any new runtime folder the game writes under `/ot/src` needs the same treatment. Check with a file-by-file comparison of the running
+  container and the image before trusting a switch.
+- **Dev** runs in image mode since 2026-12-08 (`dev_poll.sh` + `dev_recreate.sh`; the Zima has no `docker compose`, the script stands in).
+  Dev keeps its own `/ot/run.sh` (bind-mounted, adds a fast catalog delivery) and resources folder.
+- **Live** is switched with `sh ops/nightly/enable_image_mode_ts1.sh apply` on ts1 (it edits the compose file and the service, backups kept
+  as `*.before-image-mode`; run it without `apply` first to see the changes). Until then live uses the file copy described above. Undo:
+  put the two `*.before-image-mode` files back and `systemctl daemon-reload`.
+- The pack's bundled `pytz` follows the server, so the first night after a switch republishes `_code.zip` once (players download it again).
+
 ### Dev updates itself after a merge (Zima, every minute)
 
 The dev server (`ot-test`, port 7381) follows the fork's `anywhere` branch and the resources repo. `ops/nightly/dev_poll.sh` runs from
