@@ -138,6 +138,10 @@ class Updater:
         self.rollback_tar = None
         self.created = []               # files that did not exist in the container before this run
         self.copied = False
+        self.webrepo = os.path.join(a.work, "webrepo")
+        self.web_head = None
+        self.web_changed = False
+        self.wu = None                  # web_update.WebUpdate when the page or glue differ
         self.image_changed = False      # image mode: the running server must be replaced by the image built for the fork's head
         self.image_switched = False
         self.image_ref = self.image_id = self.rollback_tag = None
@@ -171,15 +175,57 @@ class Updater:
                 sh(["git", "fetch", "-q", "origin"] + ([branch] if branch else []), cwd=path, timeout=3600)
                 sh(["git", "reset", "-q", "--hard", "FETCH_HEAD" if branch else "origin/HEAD"], cwd=path)
         self.fork_head = sh(["git", "rev-parse", "HEAD"], cwd=self.fork).strip()
-        self.merged = self.merged_since_last()
+        self.merged = self.merged_since_last(self.fork, self.load_state().get("head"), self.fork_head)
+        if self.a.web:
+            self.fetch_web()
 
-    def merged_since_last(self):
-        """Subjects of the commits merged into the fork's branch since the last update that was deployed (for the Discord post)."""
-        old = self.load_state().get("head")
-        if not old or old == self.fork_head:
+    def fetch_web(self):
+        """The web repository (page, glue, pack builder). A failure here only switches the web update off for this run."""
+        try:
+            path = self.webrepo
+            if not os.path.isdir(os.path.join(path, ".git")):
+                shutil.rmtree(path, ignore_errors=True)
+                sh(["git", "clone", "-q", "--single-branch", "-b", self.a.web_branch, self.a.web_url, path], timeout=3600)
+            else:
+                sh(["git", "fetch", "-q", "origin", self.a.web_branch], cwd=path, timeout=3600)
+                sh(["git", "reset", "-q", "--hard", "FETCH_HEAD"], cwd=path)
+            self.web_head = sh(["git", "rev-parse", "HEAD"], cwd=path).strip()
+            self.merged += ["[web] " + m for m in self.merged_since_last(path, self.load_state().get("web_head"), self.web_head)]
+            for f in ("make_ot_packs.py", "NOTICE.txt"):                  # the pack builder always comes from the repository
+                src, dst = os.path.join(path, "web", f), os.path.join(self.work, "build", f)
+                if os.path.exists(src) and os.path.isdir(os.path.dirname(dst)) and (not os.path.exists(dst) or md5_file(src) != md5_file(dst)):
+                    shutil.copy2(src, dst)
+                    log("updated the pack builder %s from the web repository" % f)
+        except Exception as e:
+            self.web_head = None
+            log("web repository not available, no web update this time: %s" % e)
+
+    def diff_web(self):
+        self.wu = None
+        if not (self.a.web and self.web_head):
+            return
+        try:
+            import web_update
+            wu = web_update.WebUpdate(self.webrepo, os.path.join(self.a.root, "web"), self.stamp, log)
+            if wu.plan():
+                self.wu = wu
+                self.web_changed = True
+            log("web page and glue: %s" % (wu.describe() or "nothing differs"))
+            self.notes += wu.notes
+        except Exception as e:
+            log("web update could not be planned: %s" % e)
+
+    def publish_web(self):
+        if self.wu and self.web_changed:
+            self.wu.publish()
+            self.notes.append("Web: " + self.wu.describe())
+
+    def merged_since_last(self, repo, old, new):
+        """Subjects of the commits merged into a repository's branch since the last update that was deployed (for the Discord post)."""
+        if not old or not new or old == new:
             return []
-        r = subprocess.run(["git", "log", "--first-parent", "--format=%s%x1f%b%x1e", "%s..%s" % (old, self.fork_head)],
-                           cwd=self.fork, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        r = subprocess.run(["git", "log", "--first-parent", "--format=%s%x1f%b%x1e", "%s..%s" % (old, new)],
+                           cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if r.returncode:
             return []
         out = []
@@ -240,6 +286,8 @@ class Updater:
     def save_state(self):
         st = self.load_state()
         st.update({"head": self.fork_head, "time": time.time()})
+        if self.web_head:
+            st["web_head"] = self.web_head
         if self.a.image and self.image_ref:
             st.update({"image_head": self.fork_head, "image_tag": self.image_ref.rsplit(":", 1)[1], "image_id": self.image_id})
         json.dump(st, open(os.path.join(self.work, "state.json"), "w"))
@@ -590,6 +638,8 @@ class Updater:
                                        else "image unchanged"))
         lines.append("Client code pack: " + ("new version published" if self.new_pack else "unchanged"))
         lines.append("Resource packs: " + (", ".join(self.res_changed) if self.res_changed else "unchanged"))
+        if self.a.web:
+            lines.append("Web page and glue: " + (self.wu.describe() if self.wu else "unchanged"))
         if getattr(self, "merged", None):
             shown, text = [], ""
             for m in self.merged:
@@ -621,6 +671,7 @@ class Updater:
                 else:
                     self.diff_code()
                 self.diff_resources()
+                self.diff_web()
                 self.build_pack()
             except Fail as e:
                 log("could not prepare the update: %s" % e)
@@ -633,7 +684,17 @@ class Updater:
             print("\n".join(self.summary_lines()))
             return 0
         if self.a.only_if_changed and not (self.changed_code or self.res_changed or self.new_pack or self.image_changed):
-            log("nothing changed: no restart")
+            log("nothing changed in the server or packs: no restart")
+            if self.web_changed:                  # only the page or glue changed: no restart, players stay connected
+                try:
+                    self.publish_web()
+                except Exception as e:
+                    log("web publish FAILED (its files were put back): %s" % e)
+                    self.post("**%s web update FAILED, nothing changed.** %s" % (self.a.label, e), "\n".join(LOG), alert=True)
+                    return 1
+                self.save_state()
+                self.post("**%s web update done.** No restart.\n%s" % (self.a.label, "\n".join(self.summary_lines() + self.notes)), None)
+                return 0
             self.save_state()
             return 0
         self.backup()
@@ -659,6 +720,11 @@ class Updater:
                 if self.a.simulate_failure:
                     raise Fail("simulated failure (test of the rollback)")
                 self.publish()
+                try:
+                    self.publish_web()            # after the pack: a page that expects new glue or code finds it already there
+                except Exception as e:
+                    log("web publish FAILED (its files were put back): %s" % e)
+                    self.notes.append("WEB UPDATE FAILED, the old page stays: %s" % e)
                 if self.a.image:
                     self.prune_images()
                 else:
@@ -701,6 +767,9 @@ def main():
     p.add_argument("--fork-url", default="https://github.com/lPuffyy/open-toontown-anywhere")
     p.add_argument("--fork-branch", default="anywhere")
     p.add_argument("--resources-url", default="https://github.com/lPuffyy/toontown-anywhere-resources")
+    p.add_argument("--web", action="store_true", help="also publish the page and glue from the web repository (web_update.py)")
+    p.add_argument("--web-url", default="https://github.com/lPuffyy/toontown-anywhere")
+    p.add_argument("--web-branch", default="main")
     p.add_argument("--only-if-changed", action="store_true", help="do nothing (no restart, no post) when neither the code nor the resources changed; for the dev poller")
     p.add_argument("--skip", default="", help="comma-separated EXTRA_FILES destinations not to sync, e.g. /ot/run.sh (dev bind-mounts its own)")
     p.add_argument("--label", default="Nightly", help="name used in the Discord messages, e.g. 'Dev'")

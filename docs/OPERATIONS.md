@@ -56,6 +56,10 @@ python tools/probe_server_dc_hash.py https://toontown.puffsco.com        # needs
 Run it before publishing the pack (it must say the server expects the pack's hash) and again after. The old
 `check_pack_matches_server.py` compares files, not the running server, and must not be trusted for this.
 
+### The page and glue (web repository, `--web`)
+
+With `--web` (on in the nightly service and in `dev_poll.sh`) the update also pulls this repository's `main` branch and publishes `web/`: `tta-ui.js/css`, `tta-audio.js`, `tta-vorbis.js`, `sw.js`, the icons and `tta-icons.js` (made from `web/icons/`) into `_play/`; the glue `web/game/*.py` inside `game_ot.apk` and `game_ot.tar.gz` (a new `game_ot-<number>.tar.gz` copy is made and `index.html` pointed at it); the landing page `web/site/index.html`, `robots.txt`, `sitemap.xml` into `root/`. Only the `?v=<number>` and the glue file name in `index.html` are edited, so pygbag is not run. The pack builder `make_ot_packs.py` is refreshed from the repository too. Order: server, then packs, then page (a failed page publish puts its own files back and leaves the server and packs as they are). A change to only the page or glue needs no restart. Source: `ops/nightly/web_update.py`. Backups: `<file>.before-nightly-<stamp>` (newest 3 kept). Note: **new glue files are added, but glue files removed from `web/game/` are not removed from the archives.**
+
 ### The nightly update and restart (ts1, 04:00 Central)
 
 `ot-nightly.timer` runs `/opt/ot-live/nightly/nightly_update.py` every night (source: `ops/nightly/`, install with
