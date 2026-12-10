@@ -1,5 +1,8 @@
 # What differs from stock Open Toontown
 
+Everything we changed in the game, grouped by what it is for, followed by the known problems. The changes are
+the `anywhere` branch of our fork, [open-toontown-anywhere](https://github.com/lPuffyy/open-toontown-anywhere), on top of upstream Open Toontown commit `2b366a2`
+(`git log develop..anywhere` there, or compare it with upstream).
 
 ## Reconnect and emergency exit (CHG-31)
 
@@ -9,10 +12,6 @@
 - Factory resume refreshes room interests before the first camera-floor collision, allowing doors waiting for visibility completion to open.
 - Pick-a-Toon now decodes all required owner fields and optional resume fields from Astron. Switching browsers forces a fresh ownership generate even when the account channel is unchanged. Browser frame helpers also survive reconnect cleanup.
 - Rebuild the server and client packs together: `etc/toon.dc` adds the `DistCogdoGame.setGameTimer` field.
-
-Everything we changed in the game, grouped by what it is for, followed by the known problems. The changes are
-the `anywhere` branch of our fork, [open-toontown-anywhere](https://github.com/lPuffyy/open-toontown-anywhere), on top of upstream Open Toontown commit `2b366a2`
-(`git log develop..anywhere` there, or compare it with upstream).
 
 ## Server
 
