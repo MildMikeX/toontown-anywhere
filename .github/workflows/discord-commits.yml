@@ -1,9 +1,15 @@
 name: Discord commit feed
 on:
   push:
-    branches: [main]
+    branches: [main, remaster]
+  workflow_dispatch:
+    inputs:
+      shas:
+        description: 'Post these commits again (commit ids, space separated)'
+        required: true
 permissions:
   contents: read
+  pull-requests: read
 jobs:
   post:
     runs-on: ubuntu-latest
@@ -14,6 +20,8 @@ jobs:
       - name: Post the commits
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SHAS: ${{ github.event.inputs.shas }}
         run: |
           if [ -z "$DISCORD_WEBHOOK" ]; then echo "DISCORD_WEBHOOK secret is not set, skipping"; exit 0; fi
           python3 .github/scripts/discord_commits.py

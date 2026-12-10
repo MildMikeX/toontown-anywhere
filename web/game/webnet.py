@@ -28,6 +28,7 @@ window.webnet = {
     try { if (window.tta && window.tta.plog) window.tta.plog(line); else console.log(line); } catch (x) {}
   },
   open: function (url) {
+    if (window.tta && window.tta.exiting) return;
     var n = window.webnet;
     try {
       var ws = new WebSocket(url);

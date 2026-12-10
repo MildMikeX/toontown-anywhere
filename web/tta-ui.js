@@ -18,7 +18,7 @@
   // storage names that hold the downloaded game files keep their earlier names, so those 390 MB are not fetched again
   const T = window.ttr = window.tta = {   // (the game code in the server pack still looks for window.ttr)
     aa: (() => { try { return window.localStorage.getItem('tta_aa') === '0' ? '0' : '1'; } catch (e) { return '1'; } })(),
-    pyReady: false, go: false, gameConfig: '', typeBtn: '', dbg: false, safeL: 0, safeR: 0, safeT: 0, safeB: 0, vh: 0, pycode: '', winW: 0, winH: 0, mc: 0, cookie: '', inp: '0,0,0,0,0,0,0,0', camN: 0, txtIn: 0, txtSub: 0, txtVal: '',
+    pyReady: false, go: false, exiting: false, cleanExitPacket: '', gameConfig: '', typeBtn: '', dbg: false, safeL: 0, safeR: 0, safeT: 0, safeB: 0, vh: 0, pycode: '', winW: 0, winH: 0, mc: 0, cookie: '', inp: '0,0,0,0,0,0,0,0', camN: 0, sprintN: 0, txtIn: 0, txtSub: 0, txtVal: '',
     // The game connection normally goes through the same address as the page (via the tunnel). A tester can use the direct route instead by opening
     // the page with ?ws=wss://ws.puffsco.com/ws (remembered on that device; ?ws=off goes back). Only addresses under our own domain are accepted:
     // the connection carries the sign-in, so a link must never be able to point it somewhere else.
@@ -170,7 +170,18 @@
   // Opening the app already in landscape, iOS can stick on a viewport shorter than the window (932x371 on a 932x430 phone) until the phone is
   // turned to portrait and back. If it is still short once the page has settled, try ways of making iOS measure again, one at a time, and
   // log which one worked (a reload does not).
-  const vpStuck = () => innerWidth > innerHeight && outerWidth === innerWidth && outerHeight - innerHeight >= 20 && outerHeight - innerHeight <= 100;
+  // Newer iPads (Air 4 and later, iPadOS 26+) leave a grey strip along the bottom of a Home Screen app: the page is 24-32 px shorter than the screen
+  // and outerHeight says nothing more (outer == inner), so the outer-window check alone never notices. Count a landscape Home Screen tablet whose
+  // width is the full screen width but whose height is 10-60 px short of the screen as stuck too, and try the same nudges. (The game is never
+  // drawn into that strip: the system does not show anything the page paints below its viewport.)
+  const shortTablet = () => {
+    try {
+      const home = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+      const sl = Math.max(screen.width, screen.height), ss = Math.min(screen.width, screen.height);
+      return !!home && innerWidth > innerHeight && Math.min(innerWidth, innerHeight) >= 600 && Math.abs(innerWidth - sl) <= 2 && ss - innerHeight >= 10 && ss - innerHeight <= 60;
+    } catch (e) { return false; }
+  };
+  const vpStuck = () => (innerWidth > innerHeight && outerWidth === innerWidth && outerHeight - innerHeight >= 20 && outerHeight - innerHeight <= 100) || shortTablet();
   const vpTries = [
     ['viewport meta replaced', () => { const m = document.querySelector('meta[name=viewport]'); if (m) { const n = m.cloneNode(); m.remove(); document.head.appendChild(n); } }],
     ['reflow', () => { const d = document.documentElement; d.style.display = 'none'; void d.offsetHeight; d.style.display = ''; }],
@@ -178,14 +189,21 @@
     ['viewport-fit toggled', () => { const m = document.querySelector('meta[name=viewport]'); if (m) { const c = m.getAttribute('content'); m.setAttribute('content', c.replace('viewport-fit=cover', 'viewport-fit=auto')); setTimeout(() => m.setAttribute('content', c), 80); } }],
     ['rotated page turn', () => { const d = document.documentElement; d.style.transition = 'none'; d.style.transform = 'rotate(0.01deg)'; void d.offsetHeight; d.style.transform = ''; }],
   ];
-  let vpStep = 0;
+  let vpStep = 0, vpBusy = false, vpRuns = 0, vpLast = 0;
   function vpTry() {
-    if (!vpStuck() || vpStep >= vpTries.length) { if (vpStep > 0) plog('JS| env viewport ' + (vpStuck() ? 'still short after all tries: ' : 'fixed after: ') + (vpStep ? vpTries[vpStep - 1][0] : '-') + ' inner ' + innerWidth + 'x' + innerHeight); return; }
+    if (!vpStuck() || vpStep >= vpTries.length) { vpBusy = false; vpLast = Date.now(); if (vpStep > 0) plog('JS| env viewport ' + (vpStuck() ? 'still short after all tries: ' : 'fixed after: ') + (vpStep ? vpTries[vpStep - 1][0] : '-') + ' inner ' + innerWidth + 'x' + innerHeight); return; }
     const t = vpTries[vpStep++];
     try { t[1](); } catch (e) {}
-    setTimeout(() => { plog('JS| env vp try "' + t[0] + '" inner ' + innerWidth + 'x' + innerHeight + ' outer ' + outerWidth + 'x' + outerHeight); relayout(); setTimeout(vpTry, 200); }, 450);
+    setTimeout(() => { plog('JS| env vp try "' + t[0] + '" inner ' + innerWidth + 'x' + innerHeight + ' outer ' + outerWidth + 'x' + outerHeight + ' screen ' + screen.width + 'x' + screen.height + ' safeB ' + SAFE.b); relayout(); setTimeout(vpTry, 200); }, 450);
   }
-  setTimeout(vpTry, 2500);
+  setTimeout(() => { vpBusy = true; vpRuns++; vpTry(); }, 2500);
+  // The window can also come up short LATER than the first check (iPadOS 26 Home Screen: 1180x788 on an 820-tall iPad, even after a reload or an
+  // app switch), and the nudges above do clear it when run (the logs show 'viewport-fit toggled' giving 1180x820). So watch for it: whenever the
+  // page is short again, start the nudges over (at most 4 rounds a visit, 8 s apart).
+  setInterval(() => {
+    if (vpBusy || kbHold || vpRuns >= 4 || Date.now() - vpLast < 8000 || !vpStuck()) return;
+    vpBusy = true; vpRuns++; vpStep = 0; plog('JS| env viewport short again (round ' + vpRuns + ') inner ' + innerWidth + 'x' + innerHeight + ' outer ' + outerWidth + 'x' + outerHeight); vpTry();
+  }, 1000);
   [250, 800, 1800, 3500].forEach((ms) => setTimeout(() => { try { window.scrollTo(0, 0); dispatchEvent(new Event('resize')); if (!kbHold) relayout(); } catch (e) {} }, ms));
   [400, 1500, 4000, 9000].forEach((ms) => setTimeout(() => { if (!kbHold) relayout(); }, ms));
   addEventListener('orientationchange', () => setTimeout(relayout, 200));
@@ -598,8 +616,10 @@
   const chg = pill('Change server', null, null, login, 'light');
   const dis = pill('Discord', 'discord', 'rgb(88,101,242)', login);
   const red = pill('Reddit', 'reddit', 'rgb(255,69,0)', login);
+  const fb = pill('Facebook', 'facebook', 'rgb(24,119,242)', login);
   dis.addEventListener('click', () => window.open('https://discord.gg/f7YYstu7dA', '_blank', 'noopener'));
   red.addEventListener('click', () => window.open('https://www.reddit.com/r/ToontownAnywhere/s/p7FFnl9jGJ', '_blank', 'noopener'));
+  fb.addEventListener('click', () => window.open('https://www.facebook.com/share/g/1MBDDxGoxi/?mibextid=wwXIfr', '_blank', 'noopener'));
   let kbMode = false;
   function loginLayout() {
     const vv = window.visualViewport;
@@ -616,8 +636,6 @@
       let bottom = creditTop - 4;
       if (bottom - stack < minTop + 40 * sc) { bottom = legalTop; showCredit = false; }
       y0 = Math.max(minTop, Math.min(y0, bottom - stack));
-  const fb = pill('Facebook', 'facebook', 'rgb(24,119,242)', login);
-  fb.addEventListener('click', () => window.open('https://www.facebook.com/share/g/1MBDDxGoxi/?mibextid=wwXIfr', '_blank', 'noopener'));
       if (haveArt && logo.naturalWidth && login.style.display !== 'none') {
         const lt = Math.max(H * 0.04, 10), lh = Math.min(H * 0.40, 200 * sc, y0 - 6 - lt);
         if (lh < 36) logo.style.visibility = 'hidden';
@@ -643,6 +661,7 @@
     const pw = 126 * sc, ph = 30 * sc;
     place(chg, W - pw - 14 - SAFE.r, Math.max(SAFE.t, 6) + 8, pw, ph);
     const lby = H - Math.max(SAFE.b, 4) - 22 * sc - 8 - 30 * sc, lbx = 14 + SAFE.l;
+    place(fb, lbx, lby - 76 * sc, 112 * sc, ph);
     place(dis, lbx, lby - 38 * sc, 112 * sc, ph);
     place(red, lbx, lby, 112 * sc, ph);
     // (keep the hint and message clear of the Discord/Reddit buttons: a long message wraps instead of running under them)
@@ -661,7 +680,6 @@
   function loginMessage(m, bad) { lmsg.textContent = m; lmsg.className = bad ? 'bad' : ''; lmsg.id = 'tta-msg'; }
   function showLogin() {
     showLoad(false); login.style.display = ''; cardClose();
-    place(fb, lbx, lby - 76 * sc, 112 * sc, ph);
     uField.value = LS.getItem(prefs.userKey) || '';
     // The page no longer keeps the password. A device that still has one from an older version uses it for this one sign-in
     // (then the saved copy is gone); after that the page holds only a session token.
@@ -918,12 +936,67 @@
   // ------------------------------------------------------------------ in-game controls (same layout as the app)
   const hud = el('div', null, root);
   hud.id = 'tta-hud'; hud.style.display = 'none';
+  // Always available, including battles, minigames and hidden touch controls.
+  // A drawn cross looks the same on every device (emoji artwork does not).
+  const exitButton = el('button', null, hud); exitButton.id = 'tta-exit'; exitButton.type = 'button';
+  exitButton.title = 'Back to Title Screen'; exitButton.setAttribute('aria-label', exitButton.title);
+  exitButton.setAttribute('aria-haspopup', 'dialog');
+  const exitDialog = el('dialog', null, root); exitDialog.id = 'tta-exit-dialog';
+  exitDialog.setAttribute('aria-labelledby', 'tta-exit-heading'); exitDialog.setAttribute('aria-describedby', 'tta-exit-description');
+  const exitHeading = el('h2', null, exitDialog); exitHeading.id = 'tta-exit-heading'; exitHeading.textContent = 'Back to Title Screen?';
+  const exitDescription = el('p', null, exitDialog); exitDescription.id = 'tta-exit-description';
+  exitDescription.textContent = 'Your Toon will leave the game. You can sign in again from the title screen.';
+  const stayButton = el('button', null, exitDialog); stayButton.type = 'button'; stayButton.textContent = 'Keep Playing'; stayButton.autofocus = true;
+  const leaveButton = el('button', null, exitDialog); leaveButton.type = 'button'; leaveButton.textContent = 'Back to Title Screen';
+  leaveButton.className = 'leave';
+  exitButton.addEventListener('pointerdown', (e) => e.stopPropagation());
+  exitButton.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (T.exiting || exitDialog.open) return;
+    releaseAll();
+    exitDialog.showModal();
+  });
+  stayButton.addEventListener('click', () => exitDialog.close());
+  exitDialog.addEventListener('close', () => {
+    if (!T.exiting) {
+      if (document.querySelector('canvas.emscripten')) gameFocus();
+      else exitButton.focus();
+    }
+  });
+  leaveButton.addEventListener('click', () => {
+    if (T.exiting) return;
+    T.exiting = true; leaveButton.disabled = stayButton.disabled = exitButton.disabled = true;
+    releaseAll();
+    exitDescription.textContent = 'Returning to the title screen...';
+    const net = window.webnet, ws = net && net.ws;
+    let returned = false;
+    const returnToTitle = () => {
+      if (returned) return;
+      returned = true;
+      // The runtime's unload prompt can cancel reload after we already left.
+      window.onbeforeunload = null;
+      location.reload();
+    };
+    if (!ws || ws.readyState !== WebSocket.OPEN) { returnToTitle(); return; }
+    // WebSocket sends queued data before its closing handshake. This uses the
+    // normal DC message, prepared by Python, without depending on game tasks.
+    ws.addEventListener('close', returnToTitle, { once: true });
+    try {
+      if (T.cleanExitPacket) net.send(T.cleanExitPacket);
+      ws.close(1000, 'Back to title');
+      net.state = 'closing';
+    } catch (err) { plog('JS| clean exit failed: ' + err); }
+    setTimeout(returnToTitle, 2000); // a dead connection must not trap the player
+  });
   const joy = el('div', 'pad', hud); joy.id = 'tta-joy';
   const knob = el('div', null, joy); knob.id = 'tta-knob';
   const jump = el('div', 'pad', hud); jump.id = 'tta-jump'; jump.textContent = 'JUMP';
+  const sprint = el('div', 'pad', hud); sprint.id = 'tta-sprint'; sprint.setAttribute('aria-label', 'Sprint');
+  if (ICONS.sprint) sprint.style.backgroundImage = 'url(' + ICONS.sprint + ')'; else sprint.textContent = 'SPRINT';
   const cam = el('div', 'pad', hud); cam.id = 'tta-cam'; cam.textContent = 'CAM';
   const act = el('div', 'pad', hud); act.id = 'tta-act'; act.textContent = 'ACTION';
   const tasks = el('div', 'pad', hud); tasks.id = 'tta-tasks'; tasks.textContent = 'TASKS';
+  const gags = el('div', 'pad', hud); gags.id = 'tta-gags'; gags.textContent = 'GAGS';
   const padl = el('div', 'pad', hud); padl.id = 'tta-padl'; padl.textContent = '◀';
   const padr = el('div', 'pad', hud); padr.id = 'tta-padr'; padr.textContent = '▶';
   // frames-per-second counter (the page's own animation frames, which is how often the game can draw)
@@ -940,16 +1013,22 @@
   const st = { f: 0, b: 0, l: 0, r: 0, j: 0, a: 0, pl: 0, pr: 0 };
   const gp = { f: 0, b: 0, l: 0, r: 0, j: 0, a: 0, pl: 0, pr: 0 };     // the same controls from a game controller
   let hudVisible = false;
-  let actionHeld = 0, actionEvents = [];
-  function pushInput(cancelAction = false, eventTime = 0) {
-    const held = st.a | gp.a;
-    if (held !== actionHeld) {
-      const now = performance.now();
-      if (actionEvents.length >= 32) actionEvents = [[-1, now]];
-      actionEvents.push([cancelAction && !held ? -1 : held, eventTime > 0 && eventTime <= now ? eventTime : now]);
-      actionHeld = held;
+  let touchChatInsets = [0, 0, 0, 0];
+  T.chatInsets = () => {
+    if (!hudVisible) return '0,0,0';
+    const [left, right, actionRight, top] = touchChatInsets;
+    const k = 2 / (T.vh || H || 1);
+    return [left * k, (+uiArgs[1] ? actionRight : right) * k, top * k].join(',');
+  };
+  function pushInput() { T.inp = [st.f | gp.f, st.b | gp.b, st.l | gp.l, st.r | gp.r, st.j | gp.j, st.a | gp.a, st.pl | gp.pl, st.pr | gp.pr].join(','); }
+  let actionEvents = [];
+  function queueAction(edge, at = performance.now()) {
+    const now = performance.now();
+    if (actionEvents.length >= 32) {
+      actionEvents = [[-1, now]];   // A saturated batch must not replay a stale throw.
+      return;
     }
-    T.inp = [st.f | gp.f, st.b | gp.b, st.l | gp.l, st.r | gp.r, st.j | gp.j, held, st.pl | gp.pl, st.pr | gp.pr].join(',');
+    actionEvents.push([edge, at > 0 && at <= now ? at : now]);
   }
   T.takeActionEvents = () => {
     if (!actionEvents.length) return '';
@@ -975,17 +1054,32 @@
     if (v !== an.sent) { an.sent = v; T.joy = v; if (!an.logged && v !== '0,0') { an.logged = true; try { plog('JS| analog stick first push ' + v + ' sensitivity ' + stickSens()); } catch (e) {} } }
   }
   layouts.push(() => {
-    const js = 150 * sc, jb = 92 * sc, cb = 58 * sc, pb = 112 * sc;
+    const js = 150 * sc, jb = 92 * sc, cb = 58 * sc, sb = 62 * sc, pb = 112 * sc;
     place(joy, Math.max(SAFE.l, 24) + 20 * sc, H - js - Math.max(SAFE.b, 16) - 24 * sc, js, js);
     const kd = js * 0.42; Object.assign(knob.style, { width: kd + 'px', height: kd + 'px', left: (js - kd) / 2 + 'px', top: (js - kd) / 2 + 'px' });
     const jx = W - jb - Math.max(SAFE.r, 24) - 30 * sc, jy = H - jb - Math.max(SAFE.b, 16) - 130 * sc;
     place(jump, jx, jy, jb, jb);
-    place(cam, jx + (jb - cb) / 2, jy - cb - 16 * sc, cb, cb); cam.style.fontSize = cb * 0.26 + 'px';
+    // CAM and GAGS side by side, centered above JUMP
+    const gap = 10 * sc;
+    const pairX = jx + jb / 2 - cb - gap / 2;
+    place(cam, pairX, jy - cb - 16 * sc, cb, cb); cam.style.fontSize = cb * 0.26 + 'px';
+    place(gags, pairX + cb + gap, jy - cb - 16 * sc, cb, cb); gags.style.fontSize = cb * 0.24 + 'px';
+    place(sprint, jx + (jb - sb) / 2, jy + jb + 14 * sc, sb, sb);
     // ACTION sits lower than JUMP, nearer the thumb (players kept missing it when throwing in Field Offices), but clear of the screen's bottom edge
     place(act, jx - jb - 20 * sc, Math.min(jy + 70 * sc, H - jb - Math.max(SAFE.b, 16) - 8 * sc), jb, jb); act.style.fontSize = jb * 0.26 + 'px';
     place(fps, W / 2 - 40 * sc, Math.max(SAFE.t, 6) + 4 * sc, 80 * sc, 20 * sc); fps.style.fontSize = 13 * sc + 'px';
+    // Keep the game's friends button and Field Office clock clear at the far
+    // right. The FPS counter can move immediately left of exit in the future.
+    const exitSize = Math.max(44, 38 * sc);
+    const exitRight = Math.max(120 * sc, H * 0.30);
+    // Align with the chat-button row and leave a gap beside Clarabelle.
+    const exitTop = Math.max(SAFE.t + 4, SAFE.t + H * 0.0675 - exitSize / 2);
+    place(exitButton, W - SAFE.r - exitRight - exitSize, exitTop, exitSize, exitSize);
     const tb = 62 * sc;           // TASKS: left edge, above the stick
-    place(tasks, Math.max(SAFE.l, 24) + 20 * sc + (js - tb) / 2, H - js - Math.max(SAFE.b, 16) - 24 * sc - tb - 24 * sc, tb, tb); tasks.style.fontSize = tb * 0.24 + 'px';
+    const ty = H - js - Math.max(SAFE.b, 16) - 24 * sc - tb - 24 * sc;
+    place(tasks, Math.max(SAFE.l, 24) + 20 * sc + (js - tb) / 2, ty, tb, tb); tasks.style.fontSize = tb * 0.24 + 'px';
+    touchChatInsets = [Math.max(SAFE.l, 24) + 20 * sc + js - SAFE.l, W - jx - SAFE.r,
+      W - jx + jb + 20 * sc - SAFE.r, H - Math.min(ty, jy - cb - 16 * sc) - SAFE.b];
     const py = H - pb - Math.max(SAFE.b, 16) - 20 * sc;
     place(padl, W / 2 - pb - 14 * sc, py, pb, pb); padl.style.fontSize = pb * 0.26 + 'px';
     place(padr, W / 2 + 14 * sc, py, pb, pb); padr.style.fontSize = pb * 0.26 + 'px';
@@ -1018,42 +1112,49 @@
   bindHold(joy, joyUpdate, () => { joy.classList.remove('down'); joyReset(); }, joyUpdate); joy.classList.remove('down');
   joy.addEventListener('pointerdown', () => joy.classList.remove('down'));
   bindHold(jump, () => { st.j = 1; pushInput(); }, () => { st.j = 0; pushInput(); });
+  let sprintOn = false;
+  function sprintSet(on, send) {
+    if (on === sprintOn) return;
+    sprintOn = on;
+    sprint.classList.toggle('on', on);
+    if (send) T.sprintN++;
+  }
+  bindHold(sprint, () => { sprintSet(!sprintOn, true); }, () => {});
   bindHold(cam, () => { T.camN++; }, () => {});
-  // The Action press belongs to one contact. Pointer capture keeps its
-  // release valid off the button, while a second finger can use the stick.
-  let actionPointer = null, padActionBlocked = false;
+  let actionPointer = null;
   act.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (actionPointer !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    act.setPointerCapture(e.pointerId);
+    if (actionPointer !== null || gp.a || T.exiting || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    try { act.setPointerCapture(e.pointerId); }
+    catch (error) { plog('JS| Action capture failed: ' + error); return; }
     actionPointer = e.pointerId;
     act.classList.add('down');
     st.a = 1;
-    pushInput(false, e.timeStamp);
+    queueAction(1, e.timeStamp);
+    pushInput();
   });
-  function endActionPointer(canceled, eventTime = 0) {
+  function endActionPointer(edge, at) {
     if (actionPointer === null) return;
     const pointer = actionPointer;
     actionPointer = null;
-    if (act.hasPointerCapture(pointer)) act.releasePointerCapture(pointer);
     act.classList.remove('down');
     st.a = 0;
-    pushInput(canceled, eventTime);
+    queueAction(edge, at);
+    pushInput();
+    try { if (act.hasPointerCapture(pointer)) act.releasePointerCapture(pointer); }
+    catch (error) { plog('JS| Action capture release failed: ' + error); }
   }
-  act.addEventListener('pointerup', (e) => { if (e.pointerId === actionPointer) endActionPointer(false, e.timeStamp); });
-  act.addEventListener('pointercancel', (e) => { if (e.pointerId === actionPointer) endActionPointer(true); });
-  act.addEventListener('lostpointercapture', (e) => { if (e.pointerId === actionPointer) endActionPointer(true); });
+  act.addEventListener('pointerup', (e) => { if (e.pointerId === actionPointer) endActionPointer(0, e.timeStamp); });
+  act.addEventListener('pointercancel', (e) => { if (e.pointerId === actionPointer) endActionPointer(-1); });
+  act.addEventListener('lostpointercapture', (e) => { if (e.pointerId === actionPointer) endActionPointer(-1); });
   act.addEventListener('contextmenu', (e) => e.preventDefault());
 
   function cancelActions() {
-    endActionPointer(true);
-    if (gp.a) {
-      padActionBlocked = true;
-      gp.a = 0;
-      pushInput(true);
-    }
-    // Discard a release the game has not consumed before focus was lost.
+    endActionPointer(-1);
+    gp.a = 0;
+    pushInput();
+    // Do not deliver a queued release after leaving the current input context.
     actionEvents = [[-1, performance.now()]];
   }
   // TASKS presses the game's tasks key (End): the key going down shows the task list, coming up hides it, so a tap shows it and the next tap hides it
@@ -1063,9 +1164,19 @@
     const k = { key: 'End', code: 'End', keyCode: 35, which: 35, bubbles: true, cancelable: true };
     try { const ev = new KeyboardEvent(type, k); ev.ttaMade = true; cv.dispatchEvent(ev); } catch (e) { plog('JS| tasks key failed ' + e); }
   }
-  function tasksSet(on) { if (on === tasksOn) return; tasksOn = on; tasks.classList.toggle('on', on); tasksKey(on ? 'keydown' : 'keyup'); }
+  function tasksSet(on) { if (on === tasksOn) return; if (on) gagsSet(false); tasksOn = on; tasks.classList.toggle('on', on); tasksKey(on ? 'keydown' : 'keyup'); }
   tasks.addEventListener('click', (e) => { e.preventDefault(); gameFocus(); tasksSet(!tasksOn); });
   tasks.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // GAGS presses the game's gags key (Home) the same way: a tap shows the gag panel, the next tap hides it. Only one of TASKS/GAGS is open at a time.
+  let gagsOn = false;
+  function gagsKey(type) {
+    const cv = document.querySelector('canvas.emscripten') || document;
+    const k = { key: 'Home', code: 'Home', keyCode: 36, which: 36, bubbles: true, cancelable: true };
+    try { const ev = new KeyboardEvent(type, k); ev.ttaMade = true; cv.dispatchEvent(ev); } catch (e) { plog('JS| gags key failed ' + e); }
+  }
+  function gagsSet(on) { if (on === gagsOn) return; if (on) tasksSet(false); gagsOn = on; gags.classList.toggle('on', on); gagsKey(on ? 'keydown' : 'keyup'); }
+  gags.addEventListener('click', (e) => { e.preventDefault(); gameFocus(); gagsSet(!gagsOn); });
+  gags.addEventListener('pointerdown', (e) => e.stopPropagation());
   bindHold(padl, () => { st.pl = 1; pushInput(); }, () => { st.pl = 0; pushInput(); });
   bindHold(padr, () => { st.pr = 1; pushInput(); }, () => { st.pr = 0; pushInput(); });
   // Python tells us what to show: controls, the ACTION button, the tug-of-war buttons (same rules as the app)
@@ -1073,50 +1184,59 @@
   T.setUI = function (vis, action, tug) {
     uiArgs = [vis, action, tug];
     vis = !!+vis && !touchHidden();
-    if (!vis || !+action) endActionPointer(true);
+    if (!+uiArgs[0] || !+action) cancelActions();
+    else if (!vis) endActionPointer(-1);
     if (hudVisible && !vis) { joyReset(); st.pl = st.pr = 0; pushInput(); }
     hudVisible = vis;
-    if (!+uiArgs[0] || (!vis && !padUsed)) tasksSet(false);   // (a controller's Y still opens the task list with the controls hidden)
-    [joy, jump, cam, tasks].forEach((n) => { n.style.display = vis ? '' : 'none'; });
+    if (!+uiArgs[0] || (!vis && !padUsed)) { tasksSet(false); gagsSet(false); }   // (a controller's Y/Select still opens the tasks/gags list with the controls hidden)
+    if (!+uiArgs[0]) sprintSet(false, false);
+    [joy, jump, sprint, cam, tasks, gags].forEach((n) => { n.style.display = vis ? '' : 'none'; });
     act.style.display = (vis && +action) ? '' : 'none';
     const tg = vis && +tug;
     padl.style.display = padr.style.display = tg ? '' : 'none';
   };
-  [joy, jump, cam, tasks, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
+  [joy, jump, sprint, cam, tasks, gags, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
 
   // Game controller (standard layout, e.g. Android handhelds): presses the on-screen controls. Left stick or d-pad is the stick,
-  // A is JUMP, B is ACTION, X is CAM, Y is TASKS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
+  // A is JUMP, B is ACTION, X is CAM, Y is TASKS, Select is GAGS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
   // the player hid them), and not while typing. Like a keyboard, using one hides the on-screen controls (On-screen controls: Auto).
-  let padPrev = [], padSeen = false, padUsed = false;
+  let padPrev = [], padSeen = false, padUsed = false, padActionDown = false;
   requestAnimationFrame(function padPoll() {
     requestAnimationFrame(padPoll);
     let p = null;
     try { for (const x of (navigator.getGamepads ? navigator.getGamepads() : [])) if (x && x.connected) { p = x; break; } } catch (e) {}
-    const on = !!p && !!+uiArgs[0] && !textOn;
+    const on = !!p && !!+uiArgs[0] && !textOn && !exitDialog.open && !T.exiting;
     if (on && (p.buttons.some((b) => b.pressed) || p.axes.slice(0, 2).some((v) => Math.abs(v) > 0.5))) {
       lastKeyAt = Date.now();
       if (!padUsed) { padUsed = true; plog('JS| controller in use'); applyTouchUI(); }
     }
     const btn = (i) => on && !!p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5);
-    if (!p || !p.buttons[1] || !(p.buttons[1].pressed || p.buttons[1].value > 0.5)) padActionBlocked = false;
+    const actionButton = p && p.buttons[1];
+    const pressed = !!actionButton && (actionButton.pressed || actionButton.value > 0.5);
+    const actionEnabled = on && !!+uiArgs[1] && !document.hidden;
+    const action = +(actionEnabled && pressed && (gp.a || (!padActionDown && !st.a)));
+    padActionDown = pressed;
+    if (action !== gp.a) queueAction(action ? 1 : actionEnabled ? 0 : -1);
     const ax = (i) => (on && p.axes[i]) || 0;
     if (p && !padSeen) { padSeen = true; plog('JS| controller: ' + p.id + ' (' + (p.mapping || 'no mapping') + ')'); }
     const n = { f: +(btn(12) || ax(1) < -0.35), b: +(btn(13) || ax(1) > 0.35), l: +(btn(14) || ax(0) < -0.35), r: +(btn(15) || ax(0) > 0.35),
-      j: +btn(0), a: +(btn(1) && !padActionBlocked && !!+uiArgs[1]), pl: +(btn(4) && !!+uiArgs[2]), pr: +(btn(5) && !!+uiArgs[2]) };
+      j: +btn(0), a: action, pl: +(btn(4) && !!+uiArgs[2]), pr: +(btn(5) && !!+uiArgs[2]) };
     let ch = false;
     for (const k in n) if (n[k] !== gp[k]) { gp[k] = n[k]; ch = true; }
-    if (ch) pushInput(!on || !+uiArgs[1]);
+    if (ch) pushInput();
     an.pad = on ? shape(ax(0), -ax(1)) : [0, 0]; pushAnalog();
-    const now = [btn(2), btn(3)];
+    const now = [btn(2), btn(3), btn(8), btn(10)];
     if (now[0] && !padPrev[0]) T.camN++;
     if (now[1] && !padPrev[1]) { gameFocus(); tasksSet(!tasksOn); }
+    if (now[2] && !padPrev[2]) { gameFocus(); gagsSet(!gagsOn); }
+    if (now[3] && !padPrev[3]) sprintSet(!sprintOn, true);
     padPrev = now;
   });
 
   // ------------------------------------------------------------------ display settings (sign-in screen and in game)
   // The settings cog and the keyboard keys card are described by one spec shared with the native apps (shared/settings-spec.json,
   // served at /_ui/settings-spec.json). This is the same text, used when the spec cannot be fetched; tools/check_spec.py keeps them equal.
-  const SPEC_DEFAULT = {"version":1,"about":"The one description of the settings cog and the keyboard keys card. The web app and every native app build these screens from it (served at /_ui/settings-spec.json; each app also carries this same text as a fallback). A row shows on a platform when its platforms list includes it ('web': the browser app on any device, 'desktop': the Windows, Linux and Mac apps, 'android' and 'ios': the native phone apps). Each app implements the row ids.","title":"Settings","sections":[{"id":"display","title":"Display","rows":[{"id":"window_mode","label":"Window","hint":"Full screen or a window (F11 does the same)","platforms":["desktop"],"choices":[["window","Window"],["full","Full screen"]],"default":"window"},{"id":"window_size","label":"Window size","hint":"Used while it is a window","platforms":["desktop"],"choices":[["1280x720","1280x720"],["1600x900","1600x900"],["1920x1080","1920x1080"],["2560x1440","2560x1440"]],"default":"1280x720"},{"id":"picture_quality","label":"Picture quality","hint":"Lower is smoother on slower devices","platforms":["web","android","ios"],"choices":[["2","Sharp"],["1.5","Balanced"],["1","Fast"],["0.75","Fastest"]],"default":"2"},{"id":"smooth_edges","label":"Smooth edges","hint":"Softens jagged lines; off is faster","choices":[["1","On"],["0","Off"]],"default":"1","restart_note":"Smooth edges changes when the game restarts."},{"id":"fps","label":"Speed counter","hint":"The FPS number at the top","choices":[["1","Show"],["0","Hide"]],"default":"1"}]},{"id":"sound","title":"Sound","rows":[{"id":"mix_others","label":"Other apps\u2019 audio","hint":"Let music from other apps keep playing. The game then follows the silent switch","platforms":["web","ios","android"],"choices":[["0","Pause"],["1","Keep playing"]],"default":"0"},{"id":"volume","type":"slider","label":"Volume","platforms":["desktop"],"min":0,"max":100,"default":"100"}]},{"id":"controls","title":"Controls","rows":[{"id":"touch_ui","label":"On-screen controls","hint":"Auto hides them while you play with a keyboard or controller","platforms":["web","android","ios"],"choices":[["auto","Auto"],["show","Show"],["hide","Hide"]],"default":"auto"},{"id":"pointer_mode","label":"Touch pointer","hint":"Tap: a touch clicks where it lands. Cursor: drag anywhere to move a cursor, tap to click it","platforms":["web"],"choices":[["tap","Tap"],["cursor","Cursor"]],"default":"tap"},{"id":"stick_sensitivity","type":"slider","label":"Joystick sensitivity","hint":"Low: small pushes walk slowly (finer control). High: the toon speeds up sooner","platforms":["web","ios"],"min":50,"max":160,"default":"100","left":"Gentle","right":"Quick"},{"id":"keys","type":"page","label":"Keyboard keys","platforms":["web","desktop"]}]},{"id":"notifications","title":"Notifications","rows":[{"id":"push","type":"push","platforms":["web"]}]}],"keys":{"title":"Keyboard keys","tip":"Tap an action, then press the key you want for it. The game's own keys keep working too.","waiting":"Press a key... (Esc cancels)","reset":"Use the game's keys","wasd":"Use WASD and Space","wasd_map":{"w":"fwd","s":"back","a":"left","d":"right","space":"jump"},"actions":[{"id":"fwd","label":"Walk forward","game_key":"arrow_up","web_code":"ArrowUp"},{"id":"back","label":"Walk back","game_key":"arrow_down","web_code":"ArrowDown"},{"id":"left","label":"Turn left","game_key":"arrow_left","web_code":"ArrowLeft"},{"id":"right","label":"Turn right","game_key":"arrow_right","web_code":"ArrowRight"},{"id":"jump","label":"Jump","game_key":"control","web_code":"ControlLeft"},{"id":"pie","label":"Throw pie","game_key":"delete","web_code":"Delete"},{"id":"tasks","label":"Tasks","game_key":"end","web_code":"End"},{"id":"gags","label":"Gags","game_key":"home","web_code":"Home"},{"id":"map","label":"Map","game_key":"alt","web_code":"AltLeft"},{"id":"book","label":"Shticker Book","game_key":"f8","web_code":"F8"},{"id":"friends","label":"Friends","game_key":"f7","web_code":"F7"},{"id":"camera","label":"Camera view","game_key":"tab","web_code":"Tab"}]}};
+  const SPEC_DEFAULT = {"version":1,"about":"The one description of the settings cog and the keyboard keys card. The web app and every native app build these screens from it (served at /_ui/settings-spec.json; each app also carries this same text as a fallback). A row shows on a platform when its platforms list includes it ('web': the browser app on any device, 'desktop': the Windows, Linux and Mac apps, 'android' and 'ios': the native phone apps). Each app implements the row ids.","title":"Settings","sections":[{"id":"display","title":"Display","rows":[{"id":"window_mode","label":"Window","hint":"Full screen or a window (F11 does the same)","platforms":["desktop"],"choices":[["window","Window"],["full","Full screen"]],"default":"window"},{"id":"window_size","label":"Window size","hint":"Used while it is a window","platforms":["desktop"],"choices":[["1280x720","1280x720"],["1600x900","1600x900"],["1920x1080","1920x1080"],["2560x1440","2560x1440"]],"default":"1280x720"},{"id":"picture_quality","label":"Picture quality","hint":"Lower is smoother on slower devices","platforms":["web","android","ios"],"choices":[["2","Sharp"],["1.5","Balanced"],["1","Fast"],["0.75","Fastest"]],"default":"2"},{"id":"smooth_edges","label":"Smooth edges","hint":"Softens jagged lines; off is faster","choices":[["1","On"],["0","Off"]],"default":"1","restart_note":"Smooth edges changes when the game restarts."},{"id":"fps","label":"Speed counter","hint":"The FPS number at the top","choices":[["1","Show"],["0","Hide"]],"default":"1"},{"id":"cog_level_font_size","label":"Cog Level Font Size","hint":"Changes the level text above Cogs.","platforms":["web"],"choices":[["100","100%"],["125","125%"],["150","150%"],["175","175%"],["200","200%"]],"default":"100"},{"id":"toon_talk_text_size","label":"Toon Talk Text Size","hint":"Preferred maximum text size for Toon speech, chat notifications, and whispers. 100% uses stock chat appearance.","platforms":["web"],"choices":[["75","75%"],["100","100%"],["125","125%"],["150","150%"],["175","175%"],["200","200%"]],"default":"100"}]},{"id":"sound","title":"Sound","rows":[{"id":"mix_others","label":"Other apps’ audio","hint":"Let music from other apps keep playing. The game then follows the silent switch","platforms":["web","ios","android"],"choices":[["0","Pause"],["1","Keep playing"]],"default":"0"},{"id":"volume","type":"slider","label":"Volume","platforms":["desktop"],"min":0,"max":100,"default":"100"}]},{"id":"controls","title":"Controls","rows":[{"id":"touch_ui","label":"On-screen controls","hint":"Auto hides them while you play with a keyboard or controller","platforms":["web","android","ios"],"choices":[["auto","Auto"],["show","Show"],["hide","Hide"]],"default":"auto"},{"id":"pointer_mode","label":"Touch pointer","hint":"Tap: a touch clicks where it lands. Cursor: drag anywhere to move a cursor, tap to click it","platforms":["web"],"choices":[["tap","Tap"],["cursor","Cursor"]],"default":"tap"},{"id":"stick_sensitivity","type":"slider","label":"Joystick sensitivity","hint":"Low: small pushes walk slowly (finer control). High: the toon speeds up sooner","platforms":["web","ios"],"min":50,"max":160,"default":"100","left":"Gentle","right":"Quick"},{"id":"keys","type":"page","label":"Keyboard keys","platforms":["web","desktop"]}]},{"id":"notifications","title":"Notifications","rows":[{"id":"push","type":"push","platforms":["web"]}]}],"keys":{"title":"Keyboard keys","tip":"Tap an action, then press the key you want for it. The game's own keys keep working too.","waiting":"Press a key... (Esc cancels)","reset":"Use the game's keys","wasd":"Use WASD and Space","wasd_map":{"w":"fwd","s":"back","a":"left","d":"right","space":"jump"},"actions":[{"id":"fwd","label":"Walk forward","game_key":"arrow_up","web_code":"ArrowUp"},{"id":"back","label":"Walk back","game_key":"arrow_down","web_code":"ArrowDown"},{"id":"left","label":"Turn left","game_key":"arrow_left","web_code":"ArrowLeft"},{"id":"right","label":"Turn right","game_key":"arrow_right","web_code":"ArrowRight"},{"id":"jump","label":"Jump","game_key":"control","web_code":"ControlLeft"},{"id":"pie","label":"Throw pie","game_key":"delete","web_code":"Delete"},{"id":"tasks","label":"Tasks","game_key":"end","web_code":"End"},{"id":"gags","label":"Gags","game_key":"home","web_code":"Home"},{"id":"map","label":"Map","game_key":"alt","web_code":"AltLeft"},{"id":"book","label":"Shticker Book","game_key":"f8","web_code":"F8"},{"id":"friends","label":"Friends","game_key":"f7","web_code":"F7"},{"id":"camera","label":"Camera view","game_key":"tab","web_code":"Tab"}]}};
   let SPEC = SPEC_DEFAULT;
   const lsGet = (k, d) => { try { const v = LS.getItem(k); return v == null ? d : v; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { LS.setItem(k, v); } catch (e) {} };
@@ -1129,6 +1249,11 @@
     picture_quality: [() => String(lsGet('tta_res', '') || '2'), (v) => { lsSet('tta_res', v); relayout(); }],
     smooth_edges: [() => T.aa, (v) => { lsSet('tta_aa', v); if (setNote) setNote.style.visibility = v === T.aa ? 'hidden' : ''; if (setRestart) setRestart.style.display = v === T.aa ? 'none' : ''; }],
     fps: [() => lsGet('tta_fps', '1'), (v) => { lsSet('tta_fps', v); applyFps(); }],
+    cog_level_font_size: [() => lsGet('tta_cog_level_font_size', '100'), (v) => lsSet('tta_cog_level_font_size', v)],
+    toon_talk_text_size: [() => {
+      const value = lsGet('tta_toon_talk_text_size', '100');
+      return ['75', '100', '125', '150', '175', '200'].includes(value) ? value : '100';
+    }, (v) => lsSet('tta_toon_talk_text_size', v)],
     mix_others: [() => lsGet('tta_mix', '0'), (v) => { lsSet('tta_mix', v); try { if (window.ttaAudio && window.ttaAudio.mixOthers) window.ttaAudio.mixOthers(v === '1'); } catch (e) {} }],
     touch_ui: [() => lsGet('tta_touch', 'auto'), (v) => { lsSet('tta_touch', v); applyTouchUI(); }],
     stick_sensitivity: [() => String(Math.round(stickSens())), (v) => { lsSet('tta_stick', v); try { plog('JS| stick sensitivity set to ' + v); } catch (e) {} }],
@@ -1331,6 +1456,7 @@
   // After a chat is sent the invisible input gives up focus and nothing is left focused, so a hardware keyboard (iPad Magic Keyboard,
   // a desktop) stops reaching the game. Hand the focus back to the game's canvas.
   function gameFocus() {
+    if (exitDialog.open || T.exiting) return;
     const cv = document.querySelector('canvas.emscripten'); if (!cv) return;
     if (!cv.hasAttribute('tabindex')) cv.tabIndex = -1;
     try { cv.focus({ preventScroll: true }); } catch (e) {}
@@ -1437,6 +1563,7 @@
   // typing: the game has a text box open, or a page text field (sign-in, settings) has the focus. The hidden chat input (tin) can keep
   // the focus after a message is sent, so it only counts while the game's text box is open (textOn).
   function typing() {
+    if (exitDialog.open || T.exiting || document.activeElement === exitButton) return true;
     const a = document.activeElement;
     return textOn || !!(a && a !== tin && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable || a.getAttribute('role') === 'textbox'));
   }
@@ -1629,7 +1756,8 @@
   function glInfo(c) {
     try {
       if (!c) return '-';
-      const gl = c.getContext('webgl2') || c.getContext('webgl'); if (!gl) return 'none';
+      // not c.getContext(): that would create a context with the browser's default attributes before the game asks for its own (4x multisampling)
+      const gl = c.GLctxObject && c.GLctxObject.GLctx; if (!gl) return 'not-created';
       const a = gl.getContextAttributes() || {};
       return (gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl1') + ' depth=' + gl.getParameter(gl.DEPTH_BITS) + ' stencil=' + gl.getParameter(gl.STENCIL_BITS) + ' aa=' + a.antialias + ' samples=' + gl.getParameter(gl.SAMPLES);
     } catch (e) { return 'err ' + e; }

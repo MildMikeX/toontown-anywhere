@@ -79,8 +79,22 @@ canvas.emscripten { height: var(--fh, 100dvh) !important; }   /* the page sets -
 #tta-jump { background: rgba(64,153,255,.55); font-size: 20px; }
 #tta-cam, #tta-act, #tta-padl, #tta-padr { background: rgba(242,140,38,.6); }
 #tta-fps { position: absolute; text-align: center; font: 700 13px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; opacity: .75; pointer-events: none; }
+#tta-exit { position: absolute; pointer-events: auto; min-width: 44px; min-height: 44px; padding: 0; border: 2px solid #fff; border-radius: 12px; background: #b52b32; box-shadow: 0 2px 4px #0006; cursor: pointer; }
+#tta-exit::before, #tta-exit::after { content: ''; position: absolute; left: 22%; top: 46%; width: 56%; height: 8%; border-radius: 2px; background: #fff; transform: rotate(45deg); }
+#tta-exit::after { transform: rotate(-45deg); }
+#tta-exit:focus-visible, #tta-exit-dialog button:focus-visible { outline: 3px solid #ffd926; outline-offset: 3px; }
+#tta-exit-dialog { pointer-events: auto; width: min(440px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 24px; border: 4px solid #1f4da6; border-radius: 22px; background: #fff; color: #1a3373; font: 16px system-ui, sans-serif; text-align: center; }
+#tta-exit-dialog::backdrop { background: #0a193caa; }
+#tta-exit-dialog h2 { margin: 0 0 12px; font: 700 26px var(--mf); }
+#tta-exit-dialog p { line-height: 1.5; }
+#tta-exit-dialog button { display: block; width: 100%; min-height: 44px; margin-top: 12px; border: 2px solid #1f4da6; border-radius: 12px; background: #eaf4ff; color: #1a3373; font: 700 16px system-ui, sans-serif; cursor: pointer; }
+#tta-exit-dialog button.leave { background: #b52b32; border-color: #8a1c22; color: #fff; }
 #tta-tasks { background: rgba(60,170,90,.6); }
 #tta-tasks.on { background: rgba(60,170,90,.95); border-color: #fff; }
+#tta-gags { background: rgba(220,70,50,.6); }
+#tta-gags.on { background: rgba(220,70,50,.95); border-color: #fff; }
+#tta-sprint { background: rgba(45,49,84,.65) center/cover no-repeat; opacity: .85; font-size: 13px; }
+#tta-sprint.on { opacity: 1; border-color: #ffd133; box-shadow: 0 0 14px rgba(255,209,51,.85); }
 
 /* touch feel on the sign-in screen */
 .tta-field { -webkit-user-select: text; user-select: text; touch-action: manipulation; -webkit-touch-callout: default; caret-color: #1f4da6; }

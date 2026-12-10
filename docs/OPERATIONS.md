@@ -56,6 +56,100 @@ python tools/probe_server_dc_hash.py https://toontown.puffsco.com        # needs
 Run it before publishing the pack (it must say the server expects the pack's hash) and again after. The old
 `check_pack_matches_server.py` compares files, not the running server, and must not be trusted for this.
 
+### The page and glue (web repository, `--web`)
+
+With `--web` (on in the nightly service and in `dev_poll.sh`) the update also pulls this repository's `main` branch and publishes `web/`: `tta-ui.js/css`, `tta-audio.js`, `tta-vorbis.js`, `sw.js`, the icons and `tta-icons.js` (made from `web/icons/`) into `_play/`; the glue `web/game/*.py` inside `game_ot.apk` and `game_ot.tar.gz` (a new `game_ot-<number>.tar.gz` copy is made and `index.html` pointed at it); the landing page `web/site/index.html`, `robots.txt`, `sitemap.xml` into `root/`. Only the `?v=<number>` and the glue file name in `index.html` are edited, so pygbag is not run. The pack builder `make_ot_packs.py` is refreshed from the repository too. Order: server, then packs, then page (a failed page publish puts its own files back and leaves the server and packs as they are). A change to only the page or glue needs no restart. Source: `ops/nightly/web_update.py`. Backups: `<file>.before-nightly-<stamp>` (newest 3 kept). Note: **new glue files are added, but glue files removed from `web/game/` are not removed from the archives.**
+
+### The nightly update and restart (ts1, 04:00 Central)
+
+`ot-nightly.timer` runs `/opt/ot-live/nightly/nightly_update.py` every night (source: `ops/nightly/`, install with
+`ops/nightly/install_on_ts1.sh`). It pulls the fork's `anywhere` branch and `toontown-anywhere-resources`, copies changed server code into
+the container, backs up the database, restarts, waits for the three districts, checks the running server's DC hash against the new code
+pack, and only then publishes the pack and resource packs (server first, pack second). If the server does not come up or the hash differs, it puts
+the old files back, restarts again, publishes nothing, and says so in Discord. It restarts every night even when nothing changed.
+
+- `touch /opt/ot-live/nightly/HOLD`: restart only, no updates (remove the file to take updates again).
+- Plan without changing anything: `sudo python3 /opt/ot-live/nightly/nightly_update.py --root /opt/ot-live --container ot-live --port 7380 --resources-dir /opt/ot-live/src/resources --dry-run`
+- Logs: `/opt/ot-live/nightly/logs/`; run now: `sudo systemctl start ot-nightly.service`.
+- Test copy on the Zima: same script with `--root /DATA/AppData/ot-test --container ot-test --port 7381` (add `--simulate-failure` to watch a rollback).
+- Cloudflare does not need purging: `packs.json` is not cached and a changed pack has a new size (part of the players' cache key).
+
+**What the update syncs into the container:** the code folders `otp/`, `toontown/`, `otpy/`, the two DC files, and these single files
+(`EXTRA_FILES` in `nightly_update.py`): `etc/twhitelist.dat`, `etc/Configrc.prc`, `docker/live.prc` (as `etc/live.prc`),
+`docker/auth_service.py`, `wsbridge.py`, `discord_status.py`, `mod.html`, `run.sh` (into `/ot/`), and `docker/nginx.conf` (as the running
+`/etc/nginx/conf.d/default.conf`; `/ot/nginx.conf` is only the build-time copy). A container restart applies all of them. **Not** synced:
+`astron/` configs, `docker/Dockerfile`, installed packages, and the other containers (`ot-bugs`, `ot-status`, `ot-logs`): those need an
+image rebuild or a manual step. Rollback restores every file it touched, including the ones outside `/ot/src`.
+
+**Where the update reports go (three separate Discord channels).** Each is its own webhook, so they can be muted or restricted separately:
+
+| Channel | Webhook | What it gets |
+|---|---|---|
+| Commits | GitHub secret `DISCORD_WEBHOOK` (both repositories, `discord-commits.yml`) | one post per push to `main` / `anywhere` |
+| Updates | file `/opt/ot-live/nightly/updates_webhook` on ts1, `/DATA/AppData/ot-test/nightly/updates_webhook` on the Zima | the nightly (live) and dev update reports: what was merged, what changed, restart done, or FAILED with the log. The dev ones start with "Dev" |
+| Errors | file `/opt/ot-live/logfwd/log_webhook` on ts1 | the hourly error digest, plus a copy of every update FAILURE |
+
+Create a webhook in the updates channel (Channel settings, Integrations, Webhooks) and put its address in the file, one line, nothing else.
+With no updates file the reports go to the errors webhook as before (live) or nowhere (dev). The files are secrets: not in git.
+
+### Image mode: the server is the image GitHub builds (dev now, live when enabled)
+
+GitHub builds the full server image for every commit on `anywhere` (about 40 seconds, `ghcr.io/lpuffyy/open-toontown-anywhere:sha-<commit>`;
+the package is public, no login needed). In **image mode** (`nightly_update.py --image ... --recreate-cmd ... --carry ...`) the update pulls the
+image for the fork's head, saves the running container as `...:vps-before-<time>` (the rollback), tags the new image `:vps`, and
+recreates the container from it, so Dockerfile edits, Astron configs, installed packages and every file in the repo apply, not only the
+synced list above. It only recreates when something under `otp toontown otpy etc docker astron linux requirements.txt .dockerignore`
+changed since the last deployed commit (`image_head` in `state.json`); otherwise it just restarts. If the image for the commit is not
+published yet it exits with code 3 (the dev poller tries again each minute for up to 30 minutes). Failure rolls back by re-tagging the saved
+image as `:vps` and recreating.
+
+- **Runtime data inside the container.** The game writes `party_data/` (parties) and `holiday_data/` (caroling progress) inside the
+  container, outside every mounted folder. A recreated container would start without them, so `--carry host:container` copies them out just
+  before the switch and the compose file mounts those host folders (live: `/opt/ot-live/src/party_data`, `holiday_data`; dev: `$ROOT/src/...`).
+  Any new runtime folder the game writes under `/ot/src` needs the same treatment. Check with a file-by-file comparison of the running
+  container and the image before trusting a switch.
+- **Dev** runs in image mode since 2026-12-08 (`dev_poll.sh` + `dev_recreate.sh`; the Zima has no `docker compose`, the script stands in).
+  Dev keeps its own `/ot/run.sh` (bind-mounted, adds a fast catalog delivery) and resources folder.
+- **Live** is switched with `sh ops/nightly/enable_image_mode_ts1.sh apply` on ts1 (it edits the compose file and the service, backups kept
+  as `*.before-image-mode`; run it without `apply` first to see the changes). Until then live uses the file copy described above. Undo:
+  put the two `*.before-image-mode` files back and `systemctl daemon-reload`.
+- The pack's bundled `pytz` follows the server, so the first night after a switch republishes `_code.zip` once (players download it again).
+
+### Dev updates itself after a merge (Zima, every minute)
+
+The dev server (`ot-test`, port 7381) follows the fork's `anywhere` branch and the resources repo. `ops/nightly/dev_poll.sh` runs from
+the `colton` crontab on the Zima every minute (`* * * * * /bin/sh /DATA/AppData/ot-test/nightly/dev_poll.sh`). It asks GitHub for the two
+heads (`git ls-remote`, nothing is cloned) and, only when one moved, runs `nightly_update.py --only-if-changed --label Dev`: the same
+update the live server gets at night, but it does nothing (no restart) when no server code, code pack or resource pack changed. A new head
+is recorded before the update runs, so a commit that fails is tried once and not every minute. About 80 seconds from a code merge to a
+restarted, checked dev server.
+
+- Log: `/DATA/AppData/ot-test/nightly/poll.log` (and `nightly/logs/`). Stop it: `crontab -l`, then remove the line.
+- Dev has no Discord webhook, so a failure is only in the log.
+- Dev skips `etc/live.prc` (its copy has an extra `login-token-required 1` line) and `/ot/run.sh` (dev bind-mounts its own).
+- Resources are not extracted into dev's server folder (it mounts the old live folder for those); the resource *packs* are updated.
+- To test a branch on dev: `DEV_BRANCH=<branch> sh /DATA/AppData/ot-test/nightly/dev_poll.sh` (stop cron first, or it puts `anywhere` back
+  within a minute).
+
+### The remaster test server (Zima, port 7382)
+
+A third, separate server for the remaster work (GremzyGames' texture and client changes) so it can be tried without any risk to dev or live.
+It follows the **`remaster` branch** of both repositories (`open-toontown-anywhere` and `toontown-anywhere`) and nothing else.
+
+- **Reach it:** `http://192.168.40.134:7382/play/` (home network only). Container `ot-remaster`, folder `/DATA/AppData/ot-remaster`.
+- **Updates itself** within a minute of a push to `remaster` (`ops/nightly/remaster_poll.sh`, from the `colton` crontab, log
+  `/DATA/AppData/ot-remaster/nightly/poll.log`). The fork builds the image `ghcr.io/lpuffyy/open-toontown-anywhere:remaster` for that branch
+  (and `sha-<7>`); the container is recreated from it under its own local tag `remaster-run` (`--local-tag`), so it never touches dev's `:vps`.
+- **Separate everything:** its own data, toons and users, its own page and packs (`web/`), its own DC hash check. It shares only the game's
+  original resources folder with dev, mounted read-only. It posts nothing to Discord.
+- **Nothing reaches live:** the live nightly job reads only `anywhere` and `main`, and dev only `anywhere` and `main`. A change gets to players
+  only when someone merges it from `remaster` into `anywhere` / `main` on purpose.
+- **Remastered art packs** are built by their author and are not in any repository. Put them in `/DATA/AppData/ot-remaster/web/root/` (for
+  example `_packs_hd`); the updater does not delete files it did not publish.
+- **Pull requests** into `remaster` get the same automatic Claude review as the main branches. The PR checks (compile, DC hash) still run only
+  for `anywhere`.
+- **Take it down:** `docker rm -f ot-remaster`, remove its line from the crontab. Its folder holds only its own data.
+
 ## Everyday
 
 ### Start, stop, restart

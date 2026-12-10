@@ -16,7 +16,11 @@
         {"id": "smooth_edges", "label": "Smooth edges", "hint": "Softens jagged lines; off is faster",
          "choices": [["1", "On"], ["0", "Off"]], "default": "1", "restart_note": "Smooth edges changes when the game restarts."},
         {"id": "fps", "label": "Speed counter", "hint": "The FPS number at the top",
-         "choices": [["1", "Show"], ["0", "Hide"]], "default": "1"}
+         "choices": [["1", "Show"], ["0", "Hide"]], "default": "1"},
+        {"id": "cog_level_font_size", "label": "Cog Level Font Size", "hint": "Changes the level text above Cogs.", "platforms": ["web"],
+         "choices": [["100", "100%"], ["125", "125%"], ["150", "150%"], ["175", "175%"], ["200", "200%"]], "default": "100"},
+        {"id": "toon_talk_text_size", "label": "Toon Talk Text Size", "hint": "Preferred maximum text size for Toon speech, chat notifications, and whispers. 100% uses stock chat appearance.", "platforms": ["web"],
+         "choices": [["75", "75%"], ["100", "100%"], ["125", "125%"], ["150", "150%"], ["175", "175%"], ["200", "200%"]], "default": "100"}
       ]
     },
     {

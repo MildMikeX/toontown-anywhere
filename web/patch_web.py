@@ -58,7 +58,7 @@ open(index, "w", encoding="utf-8").write(s)
 for f in ("tta-ui.css", "tta-ui.js", "tta-audio.js", "tta-vorbis.js", "sw.js"):
     shutil.copy(os.path.join(HERE, f), os.path.join(web, f))
 icons = {}
-for name in ("discord", "reddit", "facebook"):
+for name in ("discord", "reddit", "facebook", "sprint"):
     icons[name] = "data:image/png;base64," + base64.b64encode(open(os.path.join(HERE, "icons", name + ".png"), "rb").read()).decode()
 open(os.path.join(web, "tta-icons.js"), "w").write("window.TTA_ICONS = " + repr(icons).replace("'", '"') + ";\n")
 print("patched", index)
