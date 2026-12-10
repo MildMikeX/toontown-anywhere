@@ -2,7 +2,7 @@
 
 Plain commits get one embed each (author's name and avatar). A merged pull request gets ONE embed, "Merged #N: title", credited to the
 PR's author (found through the GitHub API); the PR's own commits are folded into it instead of posted again. Works for merge commits,
-squash merges and rebase merges.
+squash merges and rebase merges. A direct merge of a branch (no pull request) gets one "Merged branch" embed listing the commits it brought in.
 
 Reads the push event from $GITHUB_EVENT_PATH (commit and PR text is untrusted: only ever read as data here), the webhook from
 $DISCORD_WEBHOOK and the token from $GITHUB_TOKEN. Set DRY_RUN=1 to print the payloads instead of sending them."""
@@ -97,6 +97,20 @@ for number, (pr, mc) in merged.items():
         print('could not list the commits of #%d: %s' % (number, e))
     folded.add(mc['id'])
 
+direct = []                                          # merges of a branch with no pull request: (merge commit, commits it brought in)
+for c in commits:
+    if c['id'] in folded or not c['message'].startswith(('Merge branch', 'Merge remote-tracking')):
+        continue
+    try:
+        parents = api('/commits/%s' % c['id'])['parents']
+        brought = api('/compare/%s...%s' % (parents[0]['sha'], parents[1]['sha']))['commits'] if len(parents) == 2 else []
+    except Exception as e:
+        print('could not list what %s merged: %s' % (c['id'][:7], e))
+        continue
+    direct.append((c, brought))
+    folded |= {x['sha'] for x in brought}
+    folded.add(c['id'])
+
 for number, (pr, mc) in merged.items():
     user = (pr.get('user') or {}).get('login')
     title = pr.get('title') or mc['message'].partition('\n')[2].strip() or mc['message'].partition('\n')[0]
@@ -109,6 +123,28 @@ for number, (pr, mc) in merged.items():
         'description': body,
         'color': 0x57F287,
         'footer': {'text': '%s · %s · merged by %s' % (repo['name'], branch_for(mc['id']), merger)},
+        'timestamp': mc.get('timestamp'),
+    }
+    if user:
+        embed['author']['icon_url'] = 'https://github.com/%s.png' % user
+        embed['author']['url'] = 'https://github.com/%s' % user
+    embeds.append(embed)
+
+for mc, brought in direct:
+    # Commits that were already on another branch are not new to a push, so a direct merge would otherwise show nothing.
+    names = re.match(r"Merge (?:remote-tracking )?branch '([^']+)'", mc['message'])
+    lines = ['- %s (%s)' % (clip(x['commit']['message'].partition(chr(10))[0], 120), x['sha'][:7])
+             for x in brought if not x['commit']['message'].startswith('Merge ')]
+    if len(lines) > 8:
+        lines = lines[:8] + ['...and %d more' % (len(lines) - 8)]
+    name, user = author_of(mc)
+    embed = {
+        'author': {'name': name},
+        'title': clip("Merged branch '%s'" % (names.group(1) if names else 'unknown'), 250),
+        'url': mc['url'],
+        'description': chr(10).join(lines),
+        'color': 0x57F287,
+        'footer': {'text': (' ' + chr(183) + ' ').join([repo['name'], branch_for(mc['id']), mc['id'][:7]])},
         'timestamp': mc.get('timestamp'),
     }
     if user:
