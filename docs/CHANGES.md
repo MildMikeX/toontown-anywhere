@@ -140,6 +140,7 @@ the `anywhere` branch of our fork, [open-toontown-anywhere](https://github.com/l
 - Sign-in with password recovery, a server choice card, the loading and download screen, the touch controls, the rotate
   and "add to Home Screen" screens (on a sky background), an optional test-session log (`?log=1`), and the Toon font.
 - Discord and Reddit buttons on the sign-in screen.
+- A **Sprint** toggle button on the touch controls, below JUMP (and L3 on a game controller). It sends the game's `toggleSprint`, the same as the keyboard shortcut.
 
 ## Known problems
 
