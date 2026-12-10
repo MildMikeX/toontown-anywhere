@@ -1696,7 +1696,8 @@
   function glInfo(c) {
     try {
       if (!c) return '-';
-      const gl = c.getContext('webgl2') || c.getContext('webgl'); if (!gl) return 'none';
+      // not c.getContext(): that would create a context with the browser's default attributes before the game asks for its own (4x multisampling)
+      const gl = c.GLctxObject && c.GLctxObject.GLctx; if (!gl) return 'not-created';
       const a = gl.getContextAttributes() || {};
       return (gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl1') + ' depth=' + gl.getParameter(gl.DEPTH_BITS) + ' stencil=' + gl.getParameter(gl.STENCIL_BITS) + ' aa=' + a.antialias + ' samples=' + gl.getParameter(gl.SAMPLES);
     } catch (e) { return 'err ' + e; }

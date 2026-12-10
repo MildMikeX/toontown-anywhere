@@ -498,6 +498,20 @@ from direct.showbase import Loader as _Loader
 _orig_loadModel = _Loader.Loader.loadModel
 
 
+def sharpen_world_textures(model):
+    """4x anisotropic filtering on world maps (from GremzyGames's remaster branch), so streets and walls seen at an angle stay sharp."""
+    for texture in model.findAllTextures():
+        if not texture.usesMipmaps() or texture.getAnisotropicDegree() >= 4:
+            continue
+        path = texture.getFilename().getFullpath().lower()
+        name = path.rsplit("/", 1)[-1]
+        # standalone alpha masks, eye art, shadows and interface maps keep their own samplers
+        if ("/maps/" not in path or name.endswith((".rgb", ".rgba"))
+                or any(part in name for part in ("shadow", "eyes", "pupil", "lash", "gui", "interface"))):
+            continue
+        texture.setAnisotropicDegree(4)
+
+
 def _loadModel(self, *a, **k):
     r = _orig_loadModel(self, *a, **k)
     try:
@@ -510,12 +524,16 @@ def _loadModel(self, *a, **k):
             fix_transparency(r, not is_char)
             apply_uber(r)
             boost_decals(r)
+            if "/gui/" not in path:
+                sharpen_world_textures(r)
         elif isinstance(r, (list, tuple)):
             for x in r:
                 if isinstance(x, _NP):
                     fix_transparency(x, not is_char)
                     apply_uber(x)
                     boost_decals(x)
+                    if "/gui/" not in path:
+                        sharpen_world_textures(x)
     except BaseException:
         print("web: transparency fix failed", traceback.format_exc())
     return r
@@ -535,6 +553,7 @@ def _actor_loadModel(self, *a, **k):
         fix_transparency(self, False)
         apply_uber(self)
         boost_decals(self)
+        sharpen_world_textures(self)
     except BaseException:
         print("web: actor transparency fix failed", traceback.format_exc())
     return r
@@ -921,10 +940,17 @@ async def main():
             fix_transparency(np, not is_char)
             apply_uber(np)
             boost_decals(np)
+            sharpen_world_textures(np)
         otpy.dnaparser.MODEL_HOOK = _dna_model_hook
         TTA_mark("otpy installed")
         from panda3d.core import loadPrcFile
         loadPrcFile("etc/Configrc.prc")
+        # Ask for 4x multisampling on the framebuffer unless smooth edges is off (from GremzyGames's remaster branch)
+        _edges = str(TTA.aa) != "0"
+        loadPrcFileData("", "framebuffer-multisample %d" % int(_edges))
+        loadPrcFileData("", "multisamples %d" % (4 if _edges else 0))
+        loadPrcFileData("", "framebuffer-optional 1")
+        print("web: smooth edges", "on (4x)" if _edges else "off")
         for line in ("load-display pandagles2", "audio-library-name null", "toontown-auto-run 0", "want-dev #f", "connect-method native",
                      "sync-video 0", "notify-level warning", "garbage-collect-states-rate 0.05", "uniquify-transforms 0", "transform-cache 0", "dna-path resources", "default-model-extension .bam",
                      "interpolate-frames 1",       # blend between an animation's frames (the toon animations are authored at 24 fps and look choppy without it)

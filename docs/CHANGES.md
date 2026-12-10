@@ -121,6 +121,10 @@ the `anywhere` branch of our fork, [open-toontown-anywhere](https://github.com/l
   progress bar.
 - **Phone chat**: large chat buttons pinned to the screen corner (done while the packs are built, see
   `web/make_ot_packs.py`).
+- **Sharper picture** (`web/game/main.py`, from GremzyGames's remaster branch): 4x anisotropic filtering on world maps, so streets
+  and building fronts seen at an angle stay sharp, and an explicit request for 4x multisampling on the framebuffer (off when
+  Smooth edges is off). The page's startup log no longer creates a graphics context early, which would have locked in the browser's
+  own settings first.
 
 ### Clarabelle's Cattlelog (`toontown/catalog/CatalogScreen.py`)
 
