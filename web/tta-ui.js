@@ -18,7 +18,7 @@
   // storage names that hold the downloaded game files keep their earlier names, so those 390 MB are not fetched again
   const T = window.ttr = window.tta = {   // (the game code in the server pack still looks for window.ttr)
     aa: (() => { try { return window.localStorage.getItem('tta_aa') === '0' ? '0' : '1'; } catch (e) { return '1'; } })(),
-    pyReady: false, go: false, gameConfig: '', typeBtn: '', dbg: false, safeL: 0, safeR: 0, safeT: 0, safeB: 0, vh: 0, pycode: '', winW: 0, winH: 0, mc: 0, cookie: '', inp: '0,0,0,0,0,0,0,0', camN: 0, txtIn: 0, txtSub: 0, txtVal: '',
+    pyReady: false, go: false, exiting: false, cleanExitPacket: '', gameConfig: '', typeBtn: '', dbg: false, safeL: 0, safeR: 0, safeT: 0, safeB: 0, vh: 0, pycode: '', winW: 0, winH: 0, mc: 0, cookie: '', inp: '0,0,0,0,0,0,0,0', camN: 0, txtIn: 0, txtSub: 0, txtVal: '',
     // The game connection normally goes through the same address as the page (via the tunnel). A tester can use the direct route instead by opening
     // the page with ?ws=wss://ws.puffsco.com/ws (remembered on that device; ?ws=off goes back). Only addresses under our own domain are accepted:
     // the connection carries the sign-in, so a link must never be able to point it somewhere else.
@@ -936,6 +936,58 @@
   // ------------------------------------------------------------------ in-game controls (same layout as the app)
   const hud = el('div', null, root);
   hud.id = 'tta-hud'; hud.style.display = 'none';
+  // Always available, including battles, minigames and hidden touch controls.
+  // A drawn cross looks the same on every device (emoji artwork does not).
+  const exitButton = el('button', null, hud); exitButton.id = 'tta-exit'; exitButton.type = 'button';
+  exitButton.title = 'Back to Title Screen'; exitButton.setAttribute('aria-label', exitButton.title);
+  exitButton.setAttribute('aria-haspopup', 'dialog');
+  const exitDialog = el('dialog', null, root); exitDialog.id = 'tta-exit-dialog';
+  exitDialog.setAttribute('aria-labelledby', 'tta-exit-heading'); exitDialog.setAttribute('aria-describedby', 'tta-exit-description');
+  const exitHeading = el('h2', null, exitDialog); exitHeading.id = 'tta-exit-heading'; exitHeading.textContent = 'Back to Title Screen?';
+  const exitDescription = el('p', null, exitDialog); exitDescription.id = 'tta-exit-description';
+  exitDescription.textContent = 'Your Toon will leave the game. You can sign in again from the title screen.';
+  const stayButton = el('button', null, exitDialog); stayButton.type = 'button'; stayButton.textContent = 'Keep Playing'; stayButton.autofocus = true;
+  const leaveButton = el('button', null, exitDialog); leaveButton.type = 'button'; leaveButton.textContent = 'Back to Title Screen';
+  leaveButton.className = 'leave';
+  exitButton.addEventListener('pointerdown', (e) => e.stopPropagation());
+  exitButton.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (T.exiting || exitDialog.open) return;
+    releaseAll();
+    exitDialog.showModal();
+  });
+  stayButton.addEventListener('click', () => exitDialog.close());
+  exitDialog.addEventListener('close', () => {
+    if (!T.exiting) {
+      if (document.querySelector('canvas.emscripten')) gameFocus();
+      else exitButton.focus();
+    }
+  });
+  leaveButton.addEventListener('click', () => {
+    if (T.exiting) return;
+    T.exiting = true; leaveButton.disabled = stayButton.disabled = exitButton.disabled = true;
+    releaseAll();
+    exitDescription.textContent = 'Returning to the title screen...';
+    const net = window.webnet, ws = net && net.ws;
+    let returned = false;
+    const returnToTitle = () => {
+      if (returned) return;
+      returned = true;
+      // The runtime's unload prompt can cancel reload after we already left.
+      window.onbeforeunload = null;
+      location.reload();
+    };
+    if (!ws || ws.readyState !== WebSocket.OPEN) { returnToTitle(); return; }
+    // WebSocket sends queued data before its closing handshake. This uses the
+    // normal DC message, prepared by Python, without depending on game tasks.
+    ws.addEventListener('close', returnToTitle, { once: true });
+    try {
+      if (T.cleanExitPacket) net.send(T.cleanExitPacket);
+      ws.close(1000, 'Back to title');
+      net.state = 'closing';
+    } catch (err) { plog('JS| clean exit failed: ' + err); }
+    setTimeout(returnToTitle, 2000); // a dead connection must not trap the player
+  });
   const joy = el('div', 'pad', hud); joy.id = 'tta-joy';
   const knob = el('div', null, joy); knob.id = 'tta-knob';
   const jump = el('div', 'pad', hud); jump.id = 'tta-jump'; jump.textContent = 'JUMP';
@@ -997,6 +1049,13 @@
     // ACTION sits lower than JUMP, nearer the thumb (players kept missing it when throwing in Field Offices), but clear of the screen's bottom edge
     place(act, jx - jb - 20 * sc, Math.min(jy + 70 * sc, H - jb - Math.max(SAFE.b, 16) - 8 * sc), jb, jb); act.style.fontSize = jb * 0.26 + 'px';
     place(fps, W / 2 - 40 * sc, Math.max(SAFE.t, 6) + 4 * sc, 80 * sc, 20 * sc); fps.style.fontSize = 13 * sc + 'px';
+    // Keep the game's friends button and Field Office clock clear at the far
+    // right. The FPS counter can move immediately left of exit in the future.
+    const exitSize = Math.max(44, 38 * sc);
+    const exitRight = Math.max(120 * sc, H * 0.30);
+    // Align with the chat-button row and leave a gap beside Clarabelle.
+    const exitTop = Math.max(SAFE.t + 4, SAFE.t + H * 0.0675 - exitSize / 2);
+    place(exitButton, W - SAFE.r - exitRight - exitSize, exitTop, exitSize, exitSize);
     const tb = 62 * sc;           // TASKS: left edge, above the stick
     const ty = H - js - Math.max(SAFE.b, 16) - 24 * sc - tb - 24 * sc;
     place(tasks, Math.max(SAFE.l, 24) + 20 * sc + (js - tb) / 2, ty, tb, tb); tasks.style.fontSize = tb * 0.24 + 'px';
@@ -1081,7 +1140,7 @@
     requestAnimationFrame(padPoll);
     let p = null;
     try { for (const x of (navigator.getGamepads ? navigator.getGamepads() : [])) if (x && x.connected) { p = x; break; } } catch (e) {}
-    const on = !!p && !!+uiArgs[0] && !textOn;
+    const on = !!p && !!+uiArgs[0] && !textOn && !exitDialog.open && !T.exiting;
     if (on && (p.buttons.some((b) => b.pressed) || p.axes.slice(0, 2).some((v) => Math.abs(v) > 0.5))) {
       lastKeyAt = Date.now();
       if (!padUsed) { padUsed = true; plog('JS| controller in use'); applyTouchUI(); }
@@ -1325,6 +1384,7 @@
   // After a chat is sent the invisible input gives up focus and nothing is left focused, so a hardware keyboard (iPad Magic Keyboard,
   // a desktop) stops reaching the game. Hand the focus back to the game's canvas.
   function gameFocus() {
+    if (exitDialog.open || T.exiting) return;
     const cv = document.querySelector('canvas.emscripten'); if (!cv) return;
     if (!cv.hasAttribute('tabindex')) cv.tabIndex = -1;
     try { cv.focus({ preventScroll: true }); } catch (e) {}
@@ -1431,6 +1491,7 @@
   // typing: the game has a text box open, or a page text field (sign-in, settings) has the focus. The hidden chat input (tin) can keep
   // the focus after a message is sent, so it only counts while the game's text box is open (textOn).
   function typing() {
+    if (exitDialog.open || T.exiting || document.activeElement === exitButton) return true;
     const a = document.activeElement;
     return textOn || !!(a && a !== tin && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable || a.getAttribute('role') === 'textbox'));
   }

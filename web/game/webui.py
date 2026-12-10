@@ -1,8 +1,10 @@
 """Connects the page's touch controls (tta-ui.js) to the game: reads the control state every frame, drives the game through the
 functions in webui_core.py, and tells the page what to show."""
 import builtins
+import base64
 import json
 import platform
+import struct
 import time
 import traceback
 
@@ -50,12 +52,35 @@ except BaseException:
 
 
 _rc = {"since": 0.0, "tries": []}
+_exit_manager = None
+
+
+def _prepare_clean_exit():
+    """Prepare the normal clean-disconnect message for the page to send even if
+    a game task fails. Use the loaded DC schema and the transport's framing."""
+    global _exit_manager
+    b = getattr(builtins, "base", None)
+    cr = getattr(b, "cr", None)
+    manager = getattr(cr, "astronLoginManager", None)
+    if manager is None or manager is _exit_manager:
+        return
+    packet = manager.dclass.clientFormatUpdate("requestCleanDisconnect", manager.doId, [])
+    payload = bytes(packet.getMessage())
+    header_size = cr.getTcpHeaderSize()
+    if header_size == 2:
+        payload = struct.pack("<H", len(payload)) + payload
+    elif header_size == 4:
+        payload = struct.pack("<I", len(payload)) + payload
+    T.cleanExitPacket = base64.b64encode(payload).decode("ascii")
+    _exit_manager = manager
 
 
 def _auto_reconnect():
     """A phone drops the connection when the app is switched away from or the screen locks. When the player comes back and the game shows its
     "connection lost, try to connect again?" box, accept it for them (a few times at most), so they land back in Toontown."""
     try:
+        if bool(getattr(T, "exiting", False)):
+            return
         import builtins
         b = getattr(builtins, "base", None)
         cr = getattr(b, "cr", None) if b is not None else None
@@ -101,6 +126,13 @@ def _auto_reconnect():
 
 
 def poll():
+    if bool(getattr(T, "exiting", False)):
+        return
+    try:
+        _prepare_clean_exit()
+    except BaseException:
+        print("webui: clean exit preparation failed")
+        print(traceback.format_exc())
     _auto_reconnect()
     try:
         vals = tuple(int(x) for x in str(T.inp).split(","))

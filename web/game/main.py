@@ -892,6 +892,10 @@ def TTA_mark(msg):
 
 
 async def main():
+    # Keep frame helpers alive when the game resets its __main__ globals.
+    _frame_sync_size = _sync_size
+    _frame_anchor_hud = _anchor_hud
+    _frame_debug_code = _run_debug_code
     _aio = asyncio       # a local name: the browser runner can wipe this module's globals, and a lookup of `asyncio` then killed the frame pump (NameError)
     TTA.pyReady = True
     print("web: ready, waiting for the page to download the game files and sign in")
@@ -1069,9 +1073,9 @@ async def main():
                     print("web: audio bridge tick failed", traceback.format_exc())
             frames += 1
             if frames % 20 == 0:
-                _sync_size(b)
-                _anchor_hud(b)
-                _run_debug_code()
+                _frame_sync_size(b)
+                _frame_anchor_hud(b)
+                _frame_debug_code()
             if frames == 30 and not started:
                 started = True
                 TTA.started()

@@ -1,5 +1,15 @@
 # What differs from stock Open Toontown
 
+
+## Reconnect and emergency exit (CHG-31)
+
+- The browser HUD has a red X labelled **Back to Title Screen**, with a 44-pixel minimum touch target and a confirmation dialog. It remains available in battles, minigames, and with touch controls hidden. Its position clears the existing corner controls and leaves room to move the FPS counter beside it.
+- Confirming sends the game's clean-disconnect message before closing the socket and reloading to title. Reconnect is suppressed during exit. The page can send this message even when a Python game task fails. If the connection is already gone, the page still returns to title and the server's usual disconnect grace applies.
+- Maze and Flying Field Office minigame clocks pause when every remaining Toon is disconnected. The first reconnect resumes the remaining time; the paused interval does not reduce the Maze time score. The client countdown is synchronized with the server, including the Flying game's server buffer.
+- Factory resume refreshes room interests before the first camera-floor collision, allowing doors waiting for visibility completion to open.
+- Pick-a-Toon now decodes all required owner fields and optional resume fields from Astron. Switching browsers forces a fresh ownership generate even when the account channel is unchanged. Browser frame helpers also survive reconnect cleanup.
+- Rebuild the server and client packs together: `etc/toon.dc` adds the `DistCogdoGame.setGameTimer` field.
+
 Everything we changed in the game, grouped by what it is for, followed by the known problems. The changes are
 the `anywhere` branch of our fork, [open-toontown-anywhere](https://github.com/lPuffyy/open-toontown-anywhere), on top of upstream Open Toontown commit `2b366a2`
 (`git log develop..anywhere` there, or compare it with upstream).
