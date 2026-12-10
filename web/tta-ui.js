@@ -449,7 +449,7 @@
     plog('JS| mem music read ' + path.slice(path.lastIndexOf('/') + 1) + ' ' + Math.round(e.size / 1024) + ' KB, ' + Math.round(performance.now() - tr) + ' ms' + (created ? ' (first read from this pack)' : '') + ', pack ' + Math.round(whole.size / 1e6) + ' MB');
     return whole.slice(e.off, e.off + e.size, 'audio/ogg');
   };
-  const ASSETS = '/data/data/game/assets/';
+  const ASSETS = '/data/data/game_ot/assets/';
   function fsWrite(path, data) {
     const FSr = window.FS;
     const dir = path.slice(0, path.lastIndexOf('/'));
