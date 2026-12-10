@@ -218,6 +218,17 @@ def ui_camera():
         print("ui_camera error", traceback.format_exc(), flush=True)
 
 
+def ui_sprint():
+    """Sprint toggle button: sends toggleSprint to PublicWalk."""
+    try:
+        import builtins
+        m = getattr(builtins, "messenger", None)
+        if m is not None:
+            m.send("toggleSprint")
+    except BaseException:
+        print("ui_sprint error", traceback.format_exc(), flush=True)
+
+
 _ACTION_NAMES = ("control", "delete", "insert", "alt")
 _ACTION_OWNERS = {
     "DistributedCashbotBossCrane", "DistCogdoCrane", "DistributedBanquetTable", "DistributedGolfSpot",

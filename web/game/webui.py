@@ -43,7 +43,7 @@ try:
         builtins.ttaDevice = _DeviceSettings()
 except BaseException:
     print("webui: device settings not available")
-_state = {"vals": (0, 0, 0, 0, 0, 0, 0, 0), "cam": 0, "ui_at": 0.0, "ui": None, "tx_at": 0.0, "tx_on": False, "tx_in": 0, "tx_sub": 0}
+_state = {"vals": (0, 0, 0, 0, 0, 0, 0, 0), "cam": 0, "sprint": 0, "ui_at": 0.0, "ui": None, "tx_at": 0.0, "tx_on": False, "tx_in": 0, "tx_sub": 0}
 try:
     core._hook_entries()            # remember the game's text boxes so the page's text bar can fill the focused one
 except BaseException:
@@ -161,6 +161,10 @@ def poll():
         while _state["cam"] < cam:
             _state["cam"] += 1
             core.ui_camera()
+        sprint = int(getattr(T, "sprintN", 0) or 0)
+        while _state["sprint"] < sprint:
+            _state["sprint"] += 1
+            core.ui_sprint()
         now = time.time()
         n_in = int(T.txtIn)
         if n_in != _state["tx_in"]:

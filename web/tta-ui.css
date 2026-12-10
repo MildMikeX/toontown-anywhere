@@ -93,6 +93,8 @@ canvas.emscripten { height: var(--fh, 100dvh) !important; }   /* the page sets -
 #tta-tasks.on { background: rgba(60,170,90,.95); border-color: #fff; }
 #tta-gags { background: rgba(220,70,50,.6); }
 #tta-gags.on { background: rgba(220,70,50,.95); border-color: #fff; }
+#tta-sprint { background: rgba(45,49,84,.65) center/cover no-repeat; opacity: .85; font-size: 13px; }
+#tta-sprint.on { opacity: 1; border-color: #ffd133; box-shadow: 0 0 14px rgba(255,209,51,.85); }
 
 /* touch feel on the sign-in screen */
 .tta-field { -webkit-user-select: text; user-select: text; touch-action: manipulation; -webkit-touch-callout: default; caret-color: #1f4da6; }

@@ -18,7 +18,7 @@
   // storage names that hold the downloaded game files keep their earlier names, so those 390 MB are not fetched again
   const T = window.ttr = window.tta = {   // (the game code in the server pack still looks for window.ttr)
     aa: (() => { try { return window.localStorage.getItem('tta_aa') === '0' ? '0' : '1'; } catch (e) { return '1'; } })(),
-    pyReady: false, go: false, exiting: false, cleanExitPacket: '', gameConfig: '', typeBtn: '', dbg: false, safeL: 0, safeR: 0, safeT: 0, safeB: 0, vh: 0, pycode: '', winW: 0, winH: 0, mc: 0, cookie: '', inp: '0,0,0,0,0,0,0,0', camN: 0, txtIn: 0, txtSub: 0, txtVal: '',
+    pyReady: false, go: false, exiting: false, cleanExitPacket: '', gameConfig: '', typeBtn: '', dbg: false, safeL: 0, safeR: 0, safeT: 0, safeB: 0, vh: 0, pycode: '', winW: 0, winH: 0, mc: 0, cookie: '', inp: '0,0,0,0,0,0,0,0', camN: 0, sprintN: 0, txtIn: 0, txtSub: 0, txtVal: '',
     // The game connection normally goes through the same address as the page (via the tunnel). A tester can use the direct route instead by opening
     // the page with ?ws=wss://ws.puffsco.com/ws (remembered on that device; ?ws=off goes back). Only addresses under our own domain are accepted:
     // the connection carries the sign-in, so a link must never be able to point it somewhere else.
@@ -449,7 +449,7 @@
     plog('JS| mem music read ' + path.slice(path.lastIndexOf('/') + 1) + ' ' + Math.round(e.size / 1024) + ' KB, ' + Math.round(performance.now() - tr) + ' ms' + (created ? ' (first read from this pack)' : '') + ', pack ' + Math.round(whole.size / 1e6) + ' MB');
     return whole.slice(e.off, e.off + e.size, 'audio/ogg');
   };
-  const ASSETS = '/data/data/game_ot/assets/';
+  const ASSETS = '/data/data/game/assets/';
   function fsWrite(path, data) {
     const FSr = window.FS;
     const dir = path.slice(0, path.lastIndexOf('/'));
@@ -617,9 +617,9 @@
   const dis = pill('Discord', 'discord', 'rgb(88,101,242)', login);
   const red = pill('Reddit', 'reddit', 'rgb(255,69,0)', login);
   const fb = pill('Facebook', 'facebook', 'rgb(24,119,242)', login);
-  fb.addEventListener('click', () => window.open('https://www.facebook.com/share/g/1MBDDxGoxi/?mibextid=wwXIfr', '_blank', 'noopener'));
   dis.addEventListener('click', () => window.open('https://discord.gg/f7YYstu7dA', '_blank', 'noopener'));
   red.addEventListener('click', () => window.open('https://www.reddit.com/r/ToontownAnywhere/s/p7FFnl9jGJ', '_blank', 'noopener'));
+  fb.addEventListener('click', () => window.open('https://www.facebook.com/share/g/1MBDDxGoxi/?mibextid=wwXIfr', '_blank', 'noopener'));
   let kbMode = false;
   function loginLayout() {
     const vv = window.visualViewport;
@@ -991,6 +991,8 @@
   const joy = el('div', 'pad', hud); joy.id = 'tta-joy';
   const knob = el('div', null, joy); knob.id = 'tta-knob';
   const jump = el('div', 'pad', hud); jump.id = 'tta-jump'; jump.textContent = 'JUMP';
+  const sprint = el('div', 'pad', hud); sprint.id = 'tta-sprint'; sprint.setAttribute('aria-label', 'Sprint');
+  if (ICONS.sprint) sprint.style.backgroundImage = 'url(' + ICONS.sprint + ')'; else sprint.textContent = 'SPRINT';
   const cam = el('div', 'pad', hud); cam.id = 'tta-cam'; cam.textContent = 'CAM';
   const act = el('div', 'pad', hud); act.id = 'tta-act'; act.textContent = 'ACTION';
   const tasks = el('div', 'pad', hud); tasks.id = 'tta-tasks'; tasks.textContent = 'TASKS';
@@ -1036,7 +1038,7 @@
     if (v !== an.sent) { an.sent = v; T.joy = v; if (!an.logged && v !== '0,0') { an.logged = true; try { plog('JS| analog stick first push ' + v + ' sensitivity ' + stickSens()); } catch (e) {} } }
   }
   layouts.push(() => {
-    const js = 150 * sc, jb = 92 * sc, cb = 58 * sc, pb = 112 * sc;
+    const js = 150 * sc, jb = 92 * sc, cb = 58 * sc, sb = 62 * sc, pb = 112 * sc;
     place(joy, Math.max(SAFE.l, 24) + 20 * sc, H - js - Math.max(SAFE.b, 16) - 24 * sc, js, js);
     const kd = js * 0.42; Object.assign(knob.style, { width: kd + 'px', height: kd + 'px', left: (js - kd) / 2 + 'px', top: (js - kd) / 2 + 'px' });
     const jx = W - jb - Math.max(SAFE.r, 24) - 30 * sc, jy = H - jb - Math.max(SAFE.b, 16) - 130 * sc;
@@ -1046,6 +1048,7 @@
     const pairX = jx + jb / 2 - cb - gap / 2;
     place(cam, pairX, jy - cb - 16 * sc, cb, cb); cam.style.fontSize = cb * 0.26 + 'px';
     place(gags, pairX + cb + gap, jy - cb - 16 * sc, cb, cb); gags.style.fontSize = cb * 0.24 + 'px';
+    place(sprint, jx + (jb - sb) / 2, jy + jb + 14 * sc, sb, sb);
     // ACTION sits lower than JUMP, nearer the thumb (players kept missing it when throwing in Field Offices), but clear of the screen's bottom edge
     place(act, jx - jb - 20 * sc, Math.min(jy + 70 * sc, H - jb - Math.max(SAFE.b, 16) - 8 * sc), jb, jb); act.style.fontSize = jb * 0.26 + 'px';
     place(fps, W / 2 - 40 * sc, Math.max(SAFE.t, 6) + 4 * sc, 80 * sc, 20 * sc); fps.style.fontSize = 13 * sc + 'px';
@@ -1093,6 +1096,14 @@
   bindHold(joy, joyUpdate, () => { joy.classList.remove('down'); joyReset(); }, joyUpdate); joy.classList.remove('down');
   joy.addEventListener('pointerdown', () => joy.classList.remove('down'));
   bindHold(jump, () => { st.j = 1; pushInput(); }, () => { st.j = 0; pushInput(); });
+  let sprintOn = false;
+  function sprintSet(on, send) {
+    if (on === sprintOn) return;
+    sprintOn = on;
+    sprint.classList.toggle('on', on);
+    if (send) T.sprintN++;
+  }
+  bindHold(sprint, () => { sprintSet(!sprintOn, true); }, () => {});
   bindHold(cam, () => { T.camN++; }, () => {});
   bindHold(act, () => { st.a = 1; pushInput(); }, () => { st.a = 0; pushInput(); });
   // TASKS presses the game's tasks key (End): the key going down shows the task list, coming up hides it, so a tap shows it and the next tap hides it
@@ -1125,12 +1136,13 @@
     if (hudVisible && !vis) { joyReset(); st.a = st.pl = st.pr = 0; pushInput(); }
     hudVisible = vis;
     if (!+uiArgs[0] || (!vis && !padUsed)) { tasksSet(false); gagsSet(false); }   // (a controller's Y/Select still opens the tasks/gags list with the controls hidden)
-    [joy, jump, cam, tasks, gags].forEach((n) => { n.style.display = vis ? '' : 'none'; });
+    if (!+uiArgs[0]) sprintSet(false, false);
+    [joy, jump, sprint, cam, tasks, gags].forEach((n) => { n.style.display = vis ? '' : 'none'; });
     act.style.display = (vis && +action) ? '' : 'none';
     const tg = vis && +tug;
     padl.style.display = padr.style.display = tg ? '' : 'none';
   };
-  [joy, jump, cam, tasks, gags, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
+  [joy, jump, sprint, cam, tasks, gags, act, padl, padr].forEach((n) => { n.style.display = 'none'; });
 
   // Game controller (standard layout, e.g. Android handhelds): presses the on-screen controls. Left stick or d-pad is the stick,
   // A is JUMP, B is ACTION, X is CAM, Y is TASKS, Select is GAGS, L1/R1 are the tug-of-war buttons. Only when the game would show the controls (even if
@@ -1154,10 +1166,11 @@
     for (const k in n) if (n[k] !== gp[k]) { gp[k] = n[k]; ch = true; }
     if (ch) pushInput();
     an.pad = on ? shape(ax(0), -ax(1)) : [0, 0]; pushAnalog();
-    const now = [btn(2), btn(3), btn(8)];
+    const now = [btn(2), btn(3), btn(8), btn(10)];
     if (now[0] && !padPrev[0]) T.camN++;
     if (now[1] && !padPrev[1]) { gameFocus(); tasksSet(!tasksOn); }
     if (now[2] && !padPrev[2]) { gameFocus(); gagsSet(!gagsOn); }
+    if (now[3] && !padPrev[3]) sprintSet(!sprintOn, true);
     padPrev = now;
   });
 
